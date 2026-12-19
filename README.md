@@ -147,3 +147,8 @@ The design isn't vibes — `docs/` carries the full research trail:
 
 [MIT](LICENSE) © 2026 Bjarki Sigurjónsson. Player and fixture data belong to
 their respective providers; this project stores none of it in the repo.
+
+
+## Research Studio
+
+The Scout-style Research Studio adds source-aware player statistics, goals-imminent rankings, team-news fields and goalkeeper/defence rotation-pair analysis. See [docs/SCOUT_INTELLIGENCE.md](docs/SCOUT_INTELLIGENCE.md) for the endpoint contract, data-availability rules and implementation notes.

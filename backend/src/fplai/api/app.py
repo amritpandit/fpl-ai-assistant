@@ -37,6 +37,7 @@ from fastapi.responses import JSONResponse
 from fplai import config
 from fplai.api import jobs
 from fplai.api.cache import cache
+from fplai.api.research import router as research_router
 from fplai.api.schemas import (
     ChipCurvePoint,
     ChipCurvesResponse,
@@ -982,3 +983,4 @@ def refresh_status(tail: int = Query(default=40, ge=1, le=500)) -> RefreshStatus
 
 
 app.include_router(router)
+app.include_router(research_router)
