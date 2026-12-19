@@ -7,6 +7,7 @@ football-data fields are returned only when present in those artefacts.
 from __future__ import annotations
 
 import json
+from math import isfinite
 from itertools import combinations
 from typing import Any, Literal
 
@@ -336,11 +337,14 @@ def team_news(
             "players": [],
             "note": "The configured roster snapshot does not contain team-news fields.",
         }
-    mask = rows[news_fields].notna().any(axis=1)
-    if "chance_of_playing_this_round" in rows.columns:
-        mask = mask | (rows["chance_of_playing_this_round"] < 100)
-    if "chance_of_playing_next_round" in rows.columns:
-        mask = mask | (rows["chance_of_playing_next_round"] < 100)
+    mask = rows["player_code"].isna()
+    if "news" in rows.columns:
+        mask = mask | rows["news"].fillna("").astype(str).str.strip().ne("")
+    if "status" in rows.columns:
+        mask = mask | rows["status"].fillna("a").astype(str).ne("a")
+    for field in ("chance_of_playing_this_round", "chance_of_playing_next_round"):
+        if field in rows.columns:
+            mask = mask | (rows[field].fillna(100) < 100)
     columns = [
         field
         for field in (
@@ -403,12 +407,20 @@ def rotation_pairs(
         away = int(row.away_team_code)
         home_probability = getattr(row, "p_cs_home", None)
         away_probability = getattr(row, "p_cs_away", None)
-        if home_probability is not None:
+        try:
+            home_value = float(home_probability)
+        except (TypeError, ValueError):
+            home_value = float("nan")
+        try:
+            away_value = float(away_probability)
+        except (TypeError, ValueError):
+            away_value = float("nan")
+        if isfinite(home_value) and home_value >= 0:
             team_week.setdefault(home, {}).setdefault(gw_value, 0.0)
-            team_week[home][gw_value] += float(home_probability)
-        if away_probability is not None:
+            team_week[home][gw_value] += home_value
+        if isfinite(away_value) and away_value >= 0:
             team_week.setdefault(away, {}).setdefault(gw_value, 0.0)
-            team_week[away][gw_value] += float(away_probability)
+            team_week[away][gw_value] += away_value
 
     teams = _load("teams.parquet", required=False)
     team_names: dict[int, str] = {}

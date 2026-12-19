@@ -52,7 +52,7 @@ function sortValue(player: IndexedPlayer, key: SortKey, gw: number): number {
 
 function StatCard({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
-    <Card>
+    <Card className="p-4">
       <div className="microlabel">{label}</div>
       <div className="display mt-2 text-2xl text-ink">{value}</div>
       <div className="mt-1 text-[11px] text-ink-dim">{detail}</div>
@@ -141,7 +141,7 @@ export default function ResearchPage() {
             <StatCard label="RESEARCH RESULTS" value={players.length.toString()} detail="Rows matching current filters" />
           </div>
 
-          <Card>
+          <Card className="p-4">
             <div className="flex flex-wrap items-center gap-2">
               <input
                 value={query}
@@ -212,9 +212,9 @@ export default function ResearchPage() {
                 </thead>
                 <tbody>
                   {players.slice(0, 250).map((player) => (
-                    <tr key={player.code} className="border-b border-hairline-soft hover:bg-raised/70">
+                    <tr key={player.player_code} className="border-b border-hairline-soft hover:bg-raised/70">
                       <td className="px-2 py-2.5">
-                        <Link href={"/players/" + player.code} className="font-medium text-ink hover:underline">
+                        <Link href={"/players/" + player.player_code} className="font-medium text-ink hover:underline">
                           {player.web_name}
                         </Link>
                       </td>
