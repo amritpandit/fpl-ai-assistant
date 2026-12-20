@@ -19,6 +19,14 @@ https://amritpandit.github.io/fpl-ai-assistant/. December delivery adds:
   because a representative field captaincy / EO sample is not yet ingested.
 - **Fixture rotation research**: goalkeeper/defence club-pair rotation rankings from
   the model's clean-sheet probabilities, with explicit club-level limitations.
+- **Backtest decision reporting**: paired GW-by-GW model uplift vs last-5 and
+  set-and-forget baselines, W/T/L and points-per-GW diagnostics, captain success,
+  hit/transfer rates, full-season-only human reference comparisons, prediction
+  coverage, position × return-category error and per-GW Spearman. Partial-window
+  results no longer imply comparison with a full-season manager total.
+- **Leakage-clean backtest CLI**: `fplai backtest --season 2025 --retrain-every 1`
+  exposes strict per-GW retraining; larger block sizes trade some freshness for
+  runtime. The default pretrained mode remains available but labels leakage.
 
 The chip alignment is a scenario-conditioned transfer solve, **not** a fully
 joint re-optimization of transfers and all chip decisions over the entire season.

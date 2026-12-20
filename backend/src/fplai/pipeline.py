@@ -2070,18 +2070,23 @@ def run_simulate(
 # ---------------------------------------------------------------------------
 
 
-def run_backtest(season: int, gws: Sequence[int] | None = None) -> Any:
+def run_backtest(
+    season: int,
+    gws: Sequence[int] | None = None,
+    *,
+    retrain_every: int | None = None,
+) -> Any:
     """Run the stage-4 walk-forward backtest harness over one season.
 
-    Thin wrapper around ``fplai.backtest.harness.run(season=..., gws=...)`` —
-    the documented stage-4 contract (per-GW walk-forward loop with squad-state
-    rolling and season-points policy eval).  The harness module is built by the
-    backtest task; until it lands this raises a clear error instead of an
-    ImportError traceback.
+    Thin wrapper around ``fplai.backtest.harness.run``, which supports a fast
+    pretrained-artifact mode and strict retraining before each N-GW block.
 
     Args:
         season: Season start year to backtest (e.g. 2025).
         gws: Optional GW subset (default: the harness's full-season default).
+        retrain_every: Retrain artifacts strictly before each N-GW block. Use 1
+            for a per-GW walk-forward evaluation; None uses existing artifacts
+            and emits a leakage warning if their training window overlaps the test.
 
     Raises:
         RuntimeError: when ``fplai.backtest.harness`` is not available yet.
@@ -2095,8 +2100,16 @@ def run_backtest(season: int, gws: Sequence[int] | None = None) -> Any:
             f"(import error: {exc})"
         ) from exc
     gw_note = f" GWs {list(gws)}" if gws else ""
-    console.print(f"[bold]backtest[/bold]: season {season}{gw_note}")
-    return harness.run(season=season, gws=list(gws) if gws is not None else None)
+    mode_note = (
+        f" retrain every {retrain_every} GW(s)" if retrain_every is not None
+        else " pretrained artifacts (leakage checked)"
+    )
+    console.print(f"[bold]backtest[/bold]: season {season}{gw_note};{mode_note}")
+    return harness.run(
+        season=season,
+        gws=list(gws) if gws is not None else None,
+        retrain_every=retrain_every,
+    )
 
 
 # ---------------------------------------------------------------------------

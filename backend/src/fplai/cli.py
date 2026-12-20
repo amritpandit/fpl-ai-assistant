@@ -271,17 +271,28 @@ def backtest(
             "Default: the harness's full-season default."
         ),
     ] = None,
+    retrain_every: Annotated[
+        int | None,
+        typer.Option(
+            "--retrain-every",
+            help="Retrain artifacts strictly before each N-GW block. Use 1 for "
+            "per-gameweek causal retraining; omit for faster pretrained mode "
+            "(which may be leaky if artifacts saw the evaluation season)."
+        ),
+    ] = None,
 ) -> None:
-    """Run the walk-forward backtest harness (stage 4) over one season."""
+    """Run the walk-forward backtest; --retrain-every enables leakage-clean training."""
     from fplai.pipeline import parse_gws, run_backtest
 
     try:
         gw_list = parse_gws(gws)
     except ValueError as exc:
         raise typer.BadParameter(str(exc), param_hint="--gws") from exc
+    if retrain_every is not None and retrain_every < 1:
+        raise typer.BadParameter("--retrain-every must be >= 1", param_hint="--retrain-every")
     try:
-        run_backtest(season, gw_list)
-    except RuntimeError as exc:
+        run_backtest(season, gw_list, retrain_every=retrain_every)
+    except (RuntimeError, ValueError) as exc:
         console.print(f"[red]backtest failed:[/red] {exc}")
         raise typer.Exit(1) from exc
 

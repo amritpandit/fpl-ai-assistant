@@ -396,6 +396,44 @@ def test_run_predict_rejects_half_specified_backtest() -> None:
         pipeline.run_predict(2025, None)
 
 
+
+
+
+def test_pipeline_backtest_passes_retrain_every(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fplai.backtest import harness
+
+    seen: list[dict[str, object]] = []
+    monkeypatch.setattr(harness, "run", lambda **kwargs: seen.append(kwargs) or "result")
+
+    result = pipeline.run_backtest(2025, [30, 31, 32], retrain_every=1)
+
+    assert result == "result"
+    assert seen == [{"season": 2025, "gws": [30, 31, 32], "retrain_every": 1}]
+
+
+def test_cli_backtest_exposes_strict_retraining(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[object, object, object]] = []
+    monkeypatch.setattr(
+        pipeline,
+        "run_backtest",
+        lambda season, gws=None, *, retrain_every=None: seen.append(
+            (season, gws, retrain_every)
+        ),
+    )
+
+    result = runner.invoke(
+        app, ["backtest", "--season", "2025", "--gws", "30..32", "--retrain-every", "1"]
+    )
+
+    assert result.exit_code == 0
+    assert seen == [(2025, [30, 31, 32], 1)]
+
+
+def test_cli_backtest_rejects_nonpositive_retraining_interval() -> None:
+    result = runner.invoke(app, ["backtest", "--season", "2025", "--retrain-every", "0"])
+    assert result.exit_code != 0
+
+
 # ---------------------------------------------------------------------------
 # model-stage helpers
 # ---------------------------------------------------------------------------
