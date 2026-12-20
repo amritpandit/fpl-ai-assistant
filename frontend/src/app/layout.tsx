@@ -1,9 +1,12 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Archivo_Black, IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
 import { GateShell } from "@/components/Gate";
 import { Nav } from "@/components/Nav";
+import { PWAControls } from "@/components/PWAControls";
 import { Ticker } from "@/components/Ticker";
+
+const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/$/, "");
 
 const archivo = Archivo_Black({
   variable: "--font-archivo",
@@ -27,6 +30,17 @@ export const metadata: Metadata = {
   title: "PITCHSIDE — the quant desk for football",
   description:
     "FPL AI assistant: expected-points models, MILP squad optimization and chip planning.",
+  applicationName: "PITCHSIDE",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "PITCHSIDE",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0d0d0d",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({
@@ -39,9 +53,22 @@ export default function RootLayout({
       lang="en"
       className={`${archivo.variable} ${plexSans.variable} ${plexMono.variable} h-full antialiased`}
     >
+      <head>
+        <link rel="manifest" href={`${BASE_PATH}/manifest.webmanifest`} />
+        <link rel="icon" href={`${BASE_PATH}/icons/pitchside-192.png`} type="image/png" />
+        <link
+          rel="apple-touch-icon"
+          sizes="180x180"
+          href={`${BASE_PATH}/icons/apple-touch-icon.png`}
+        />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+      </head>
       <body className="min-h-full flex flex-col">
         <Ticker />
         <Nav />
+        <PWAControls />
         <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 pb-20 pt-6 sm:px-6">
           <GateShell>{children}</GateShell>
         </main>

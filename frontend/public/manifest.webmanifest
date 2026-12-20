@@ -1,0 +1,54 @@
+{
+  "id": "./",
+  "name": "PITCHSIDE — FPL Quant Desk",
+  "short_name": "PITCHSIDE",
+  "description": "Fantasy Premier League forecasts, research, squad planning and AI ratings.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d0d0d",
+  "theme_color": "#0d0d0d",
+  "categories": ["sports", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/pitchside-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/pitchside-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Dashboard",
+      "short_name": "Desk",
+      "url": "./",
+      "icons": [{ "src": "./icons/pitchside-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Players",
+      "short_name": "Players",
+      "url": "./players",
+      "icons": [{ "src": "./icons/pitchside-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Planner",
+      "short_name": "Planner",
+      "url": "./planner",
+      "icons": [{ "src": "./icons/pitchside-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Research Studio",
+      "short_name": "Research",
+      "url": "./research",
+      "icons": [{ "src": "./icons/pitchside-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
