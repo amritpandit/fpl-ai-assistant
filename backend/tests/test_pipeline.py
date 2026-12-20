@@ -230,6 +230,36 @@ def test_refresh_pulls_survive_aux_source_failures(monkeypatch: pytest.MonkeyPat
     pipeline._refresh_pulls(_state(season=2025, next_gw=1))  # must not raise
 
 
+def test_backfill_survives_optional_understat_and_clubelo_failures(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Optional xG/Elo providers must not stop the primary FPL backfill."""
+    from fplai.data import clubelo, football_data, understat, vaastav
+
+    calls: list[tuple[str, object]] = []
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("upstream returned non-JSON")
+
+    monkeypatch.setattr(vaastav, "download_all", lambda seasons: calls.append(("vaastav", list(seasons))))
+    monkeypatch.setattr(football_data, "download_e0", lambda season: calls.append(("odds", season)))
+    monkeypatch.setattr(
+        understat.UnderstatClient,
+        "fetch_league_season",
+        lambda self, year: boom(),
+    )
+    monkeypatch.setattr(clubelo.EloClient, "pl_snapshot", lambda self, date: boom())
+
+    pipeline.run_backfill([2025])
+
+    output = capsys.readouterr().out
+    assert ("vaastav", [2025]) in calls
+    assert ("odds", 2025) in calls
+    assert "Understat 2025 unavailable" in output
+    assert "ClubElo unavailable" in output
+    assert "backfill[/bold]: done" in output
+
+
 def test_refresh_pulls_force_only_in_season(monkeypatch: pytest.MonkeyPatch) -> None:
     from fplai.data import clubelo, football_data, understat, vaastav
 

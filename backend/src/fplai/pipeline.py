@@ -191,21 +191,40 @@ def run_backfill(seasons: Sequence[int] | None = None) -> None:
     for season in chosen:
         football_data.download_e0(season)
 
-    console.print("  Understat league JSON ...")
+    # Understat is an auxiliary xG source; the FPL/vaastav corpus and model
+    # pipeline must remain buildable when its endpoint is blocked or returns HTML.
+    console.print("  Understat league JSON (optional xG enrichment) ...")
     us_client = understat.UnderstatClient()
     for season in chosen:
-        if season <= understat.HISTORY_END_YEAR:
-            us_client.fetch_league_season(season)
-        else:
+        if season > understat.HISTORY_END_YEAR:
             console.print(f"    [yellow]skipping Understat {season} (not yet served)[/yellow]")
+            continue
+        try:
+            us_client.fetch_league_season(season)
+        except Exception as exc:  # noqa: BLE001 - optional provider; enrich keeps missing values NA
+            console.print(
+                f"    [yellow]Understat {season} unavailable: {exc}; "
+                "continuing without this season's Understat enrichment[/yellow]"
+            )
 
-    console.print("  ClubElo snapshot + current PL club histories ...")
+    # ClubElo is auxiliary too. A ClubElo outage must not block the primary
+    # historical FPL dataset from being built and trained.
+    console.print("  ClubElo snapshot + current PL club histories (optional) ...")
     elo = clubelo.EloClient()
-    today = dt.date.today()
-    snap = elo.pl_snapshot(today)
-    for club in snap["Club"]:
-        elo.team_history(str(club))
-    console.print(f"    {len(snap)} PL clubs archived under raw/clubelo/")
+    try:
+        today = dt.date.today()
+        snap = elo.pl_snapshot(today)
+    except Exception as exc:  # noqa: BLE001 - optional provider
+        console.print(f"    [yellow]ClubElo unavailable: {exc}; skipping optional Elo enrichment[/yellow]")
+    else:
+        archived = 0
+        for club in snap["Club"]:
+            try:
+                elo.team_history(str(club))
+                archived += 1
+            except Exception as exc:  # noqa: BLE001 - one club must not block the rest
+                console.print(f"    [yellow]ClubElo history for {club} failed: {exc}[/yellow]")
+        console.print(f"    {archived}/{len(snap)} PL club histories archived under raw/clubelo/")
 
     console.print("[bold]backfill[/bold]: done")
 
