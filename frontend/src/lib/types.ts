@@ -149,6 +149,8 @@ export interface Recommendation {
   chip_advice: ChipAdvice[];
   /** Advisory warnings from full-window chip timing checks. */
   chip_warnings?: string[];
+  /** Describes whether the full-window chip schedule constrained the transfer MILP. */
+  chip_schedule_alignment?: string | null;
   dream_team: DreamTeam | null;
   plan: Partial<PlanResult>;
   stability: StabilityEntry[];

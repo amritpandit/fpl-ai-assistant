@@ -151,27 +151,27 @@ jobs:
             uv run fplai predict
           fi
 
-      # ~20 min budget via the existing CLI knobs: keep the stability panel at
-      # 15 noise re-solves (default 30; ~half the re-solve bill) and skip the
-      # greedy v1 chip-EV curves entirely (--no-chips, the other ~half of the
-      # full 35-min verdict) — the simulate step's Monte Carlo v2 curves
-      # supersede them and re-verdict recommendation.json's chip advice.
-      # Best-effort: on failure/timeout the previous valid artifacts (restored
-      # from the data cache) remain on disk for publish-static.
-      - name: Optimize (best-effort)
-        id: optimize
-        timeout-minutes: 30
-        continue-on-error: true
-        run: uv run fplai optimize --no-chips --stability-n 15
-
-      # ~2 min locally; generous cap for the slower runner. Writes the v2
-      # chip curves + chip_sim_report.json and folds probability verdicts into
-      # recommendation.json. Best-effort like optimize.
+      # ~2 min locally; generous cap for the slower runner. Run the full-window
+      # Monte Carlo chip simulation BEFORE the transfer solve so optimize can use
+      # this run's top joint schedule as scenario constraints. It writes chip curves
+      # + chip_sim_report.json. If it fails, optimize explicitly skips stale reports.
       - name: Simulate chip timing (best-effort)
         id: simulate
         timeout-minutes: 25
         continue-on-error: true
         run: uv run fplai simulate --rollouts 1000 --seed 0
+
+      # ~20 min budget via the existing CLI knobs: keep the stability panel at
+      # 15 noise re-solves and skip the independent forced-chip EV sweep. The
+      # transfer MILP now uses the current simulation's top full-window schedule
+      # (with an infeasibility fallback); 15 noise re-solves assess transfer
+      # stability around that scenario. Best-effort so the previous valid
+      # recommendation remains publishable if the solver times out.
+      - name: Optimize (best-effort)
+        id: optimize
+        timeout-minutes: 30
+        continue-on-error: true
+        run: uv run fplai optimize --no-chips --stability-n 15
 
       # The bundle contract lives in docs (SHARED CONTRACT: site-data/).
       # publish-static's gate refuses stale/invalid artifacts; this step

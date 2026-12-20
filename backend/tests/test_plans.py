@@ -888,3 +888,88 @@ def test_chip_timing_guardrails_are_advisory() -> None:
         {"gws": [{"gw": 1}]}, future_fh
     )
     assert not any("Free Hit" in warning for warning in future_warnings)
+
+
+
+def test_chip_sim_schedule_guides_transfer_milp_and_holds_future_chips(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from fplai.optimizer.milp import SolveParams
+
+    sim = SimpleNamespace(
+        season=SEASON,
+        window_first_gw=GW,
+        chips=["wc1", "fh1", "bb1", "tc1"],
+        schedules=[
+            SimpleNamespace(
+                placements={"bb1": GW + 1, "tc1": GW + 4},
+                p_best=0.22,
+            )
+        ],
+    )
+    params = SolveParams(no_transfer_last_gws=2)
+    aligned, note = plans._chip_sim_schedule_params(
+        sim, FakeState(), SEASON, GW, 3, params
+    )
+
+    assert aligned is not None
+    assert aligned.forced_chips == {GW + 1: "bb1"}
+    assert aligned.banned_chips == frozenset({"wc1", "fh1", "tc1"})
+    assert aligned.no_transfer_last_gws == 2
+    assert note is not None and "BB1 → GW6" in note
+    assert "TC1" in note and "held out of this horizon" in note
+
+
+def test_chip_sim_schedule_never_overrides_manual_chip_constraints() -> None:
+    from types import SimpleNamespace
+
+    from fplai.optimizer.milp import SolveParams
+
+    sim = SimpleNamespace(
+        season=SEASON,
+        window_first_gw=GW,
+        chips=["bb1"],
+        schedules=[SimpleNamespace(placements={"bb1": GW}, p_best=0.5)],
+    )
+    manual = SolveParams(forced_chips={GW: "tc1"})
+    aligned, note = plans._chip_sim_schedule_params(
+        sim, FakeState(), SEASON, GW, 3, manual
+    )
+
+    assert aligned is manual
+    assert note is None
+
+
+def test_chip_sim_alignment_falls_back_after_infeasible_scheduled_solve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from fplai.optimizer.milp import InfeasiblePlanError, SolveParams
+
+    calls: list[Any] = []
+
+    def solver(xp: Any, prices: Any, state: Any, **kwargs: Any) -> StubPlanResult:
+        calls.append(kwargs.get("params"))
+        if kwargs.get("params") is not None and kwargs["params"].forced_chips:
+            raise InfeasiblePlanError("synthetic conflict")
+        return TRANSFER_PLAN
+
+    monkeypatch.setattr(plans, "solve_plan", solver)
+    sim = SimpleNamespace(
+        season=SEASON,
+        window_first_gw=GW,
+        chips=["bb1"],
+        schedules=[SimpleNamespace(placements={"bb1": GW}, p_best=0.5)],
+    )
+    result, note = plans._call_solve_with_chip_sim(
+        make_xp(), make_prices(), FakeState(), 3, SolveParams(), sim, SEASON, GW
+    )
+
+    assert result is TRANSFER_PLAN
+    assert len(calls) == 2
+    assert calls[0].forced_chips == {GW: "bb1"}
+    assert calls[1].forced_chips == {}
+    assert note is not None and "fell back" in note

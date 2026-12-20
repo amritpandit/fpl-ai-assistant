@@ -388,6 +388,15 @@ export default function PlannerPage() {
         right={<span className="microlabel">{solveMeta}</span>}
       />
 
+      {rec.chip_schedule_alignment ? (
+        <Card>
+          <CardHead label="FULL-WINDOW CHIP SCHEDULE" right="USED IN TRANSFER PLAN" />
+          <p className="px-4 py-3 text-[12px] leading-relaxed text-ink-mid">
+            {rec.chip_schedule_alignment}
+          </p>
+        </Card>
+      ) : null}
+
       {rec.chip_warnings?.length ? (
         <Card>
           <CardHead label="CHIP-TIMING REVIEW FLAGS" right={`${rec.chip_warnings.length} TO REVIEW`} />

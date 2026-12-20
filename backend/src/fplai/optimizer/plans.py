@@ -209,6 +209,7 @@ class Recommendation(BaseModel):
     objective: float = 0.0  # full-horizon plan objective
     chip_advice: list[ChipAdvice] = []
     chip_warnings: list[str] = []  # review flags; never hard constraints
+    chip_schedule_alignment: str | None = None
     dream_team: DreamTeam | None = None
     plan: dict[str, Any] = {}
     stability: list[StabilityEntry] = []
@@ -424,6 +425,142 @@ def _plan_gw(plan: Any, gw: int) -> Any:
     if not gws:
         raise ValueError("solve_plan returned a plan with no gameweeks")
     return next((g for g in gws if int(_get(g, "gw", -1)) == gw), gws[0])
+
+
+def _chip_sim_schedule_params(
+    chip_sim: Any,
+    state: Any | None,
+    season: int,
+    gw: int,
+    horizon: int,
+    params: Any | None,
+) -> tuple[Any | None, str | None]:
+    """Translate the simulator's top joint schedule into bounded MILP chip directives.
+
+    The full-window simulator is approximate (fixed backbone, segment re-solves and
+    independent chip gains). We therefore use its highest-E[gain] joint schedule as
+    the *scenario* for transfer planning, not as a claim of certainty. Chips scheduled
+    inside the current MILP horizon are forced at those weeks; every other available
+    chip is held out of this horizon. Explicit/manual chip directives always take
+    precedence. The original unconstrained parameters are retained for infeasibility
+    fallback by the caller.
+    """
+    schedules = _get(chip_sim, "schedules", []) or []
+    if not schedules:
+        return params, None
+
+    sim_season = _get(chip_sim, "season")
+    sim_first_gw = _get(chip_sim, "window_first_gw")
+    if sim_season is not None and int(sim_season) != int(season):
+        return params, None
+    if sim_first_gw is not None and int(sim_first_gw) != int(gw):
+        return params, None
+
+    selected = schedules[0]
+    raw_placements = _get(selected, "placements", {}) or {}
+    if not isinstance(raw_placements, Mapping):
+        return params, None
+    placements = {
+        str(chip).lower(): int(placed_gw)
+        for chip, placed_gw in raw_placements.items()
+        if chip is not None and placed_gw is not None
+    }
+
+    raw_chips = _get(chip_sim, "chips", None)
+    chip_ids = {str(chip).lower() for chip in (raw_chips or placements)}
+    if state is not None:
+        available = _get(state, "chips_available")
+        if available is not None:
+            chip_ids &= {str(chip).lower() for chip in available}
+    chip_ids &= set(placements) | chip_ids
+    if not chip_ids:
+        return params, None
+
+    from fplai.optimizer.chips import copy_params_with, default_solve_params
+
+    base = params if params is not None else default_solve_params()
+    if base is None or bool(_get(base, "no_chips", False)):
+        return params, None
+
+    # Never silently override user-supplied, per-chip or per-GW chip controls.
+    if (
+        _get(base, "forced_chips", {}) 
+        or _get(base, "banned_chips", frozenset())
+        or _get(base, "banned_chip_gws", {})
+    ):
+        return params, None
+
+    last_gw = int(gw) + int(horizon) - 1
+    forced: dict[int, str] = {}
+    for chip, placed_gw in placements.items():
+        if chip not in chip_ids or not int(gw) <= placed_gw <= last_gw:
+            continue
+        if placed_gw in forced:
+            # A malformed schedule with two chips in one GW is not safe to enforce.
+            return params, None
+        forced[placed_gw] = chip
+
+    held = chip_ids - set(forced.values())
+    aligned = copy_params_with(
+        base,
+        forced_chips=forced,
+        banned_chips=frozenset(held),
+    )
+
+    schedule_text = (
+        ", ".join(f"{chip.upper()} → GW{placed_gw}" for placed_gw, chip in sorted(forced.items()))
+        if forced
+        else "no chip placements"
+    )
+    held_text = ", ".join(sorted(chip.upper() for chip in held)) or "none"
+    p_best = _get(selected, "p_best")
+    confidence_text = (
+        f" P(best among enumerated schedules: {float(p_best):.0%})."
+        if p_best is not None
+        else ""
+    )
+    note = (
+        "FULL-WINDOW CHIP ALIGNMENT: the transfer MILP used the simulator's top "
+        f"joint schedule ({schedule_text}); held out of this horizon: {held_text}."
+        f"{confidence_text} This is a scenario-based planning constraint using the "
+        "documented fixed-backbone/independence approximation, not a certainty."
+    )
+    return aligned, note
+
+
+def _call_solve_with_chip_sim(
+    xp: pd.DataFrame,
+    prices: pd.DataFrame,
+    state: SquadState | None,
+    horizon: int,
+    params: Any | None,
+    chip_sim: Any | None,
+    season: int,
+    gw: int,
+) -> tuple[Any, str | None]:
+    """Solve around the best full-window chip scenario, with an unconstrained fallback."""
+    if chip_sim is None:
+        return _call_solve(xp, prices, state, horizon, params), None
+
+    aligned_params, note = _chip_sim_schedule_params(
+        chip_sim, state, season, gw, horizon, params
+    )
+    if note is None:
+        return _call_solve(xp, prices, state, horizon, params), None
+
+    from fplai.optimizer.milp import InfeasiblePlanError
+
+    try:
+        return _call_solve(xp, prices, state, horizon, aligned_params), note
+    except InfeasiblePlanError:
+        # The simulation is approximate. Never let its scenario make the weekly
+        # recommendation unavailable: retry the original unconstrained solve.
+        fallback = (
+            note
+            + " The scheduled-chip solve was infeasible, so the optimizer fell back "
+            "to the original unconstrained chip solve."
+        )
+        return _call_solve(xp, prices, state, horizon, params), fallback
 
 
 # --------------------------------------------------------------------------------------
@@ -1136,7 +1273,9 @@ def build_recommendation(
         else xp.loc[xp["season"] == season, "gw"].min()
     )
 
-    plan = _call_solve(xp, prices, state, horizon, params)
+    plan, chip_schedule_alignment = _call_solve_with_chip_sim(
+        xp, prices, state, horizon, params, chip_sim, season, gw
+    )
     plan_first = _plan_gw(plan, gw)
     gw = int(_get(plan_first, "gw", gw))
     window = _xp_window(xp, season, gw, horizon)
@@ -1263,6 +1402,7 @@ def build_recommendation(
         objective=objective,
         chip_advice=advice,
         chip_warnings=_chip_guardrail_warnings(plan, advice),
+        chip_schedule_alignment=chip_schedule_alignment,
         dream_team=dream,
         plan=_plan_dump(plan),
         stability=stability_entries,
