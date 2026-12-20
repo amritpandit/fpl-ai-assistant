@@ -1,0 +1,164 @@
+name: backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      season:
+        description: "Season start year (for example, 2025 = 2025-26)"
+        required: true
+        default: "2025"
+        type: string
+      gws:
+        description: "Gameweeks to replay, for example 1..38 or 30..38"
+        required: true
+        default: "1..38"
+        type: string
+      retrain_every:
+        description: "Retrain strictly before each N-GW block. 1 = strict per-GW walk-forward; blank = pretrained mode with leakage checks."
+        required: false
+        default: "1"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backtest-${{ github.ref }}-${{ inputs.season }}-${{ inputs.gws }}
+  cancel-in-progress: false
+
+env:
+  CACHE_SEASON: ${{ vars.FPLAI_SEASON || '2026' }}
+  CACHE_VERSION: ${{ vars.FPLAI_DATA_CACHE_VERSION || 'v1' }}
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install backend (locked)
+        run: uv sync --locked
+
+      # Reuse exactly the same immutable data-cache namespace as model-run.
+      # restore-keys selects the newest completed same-season cache.
+      - name: Restore historical data cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/raw
+            data/processed
+            data/models
+          key: fpl-data-${{ env.CACHE_SEASON }}-${{ env.CACHE_VERSION }}-${{ github.run_id }}
+          restore-keys: |
+            fpl-data-${{ env.CACHE_SEASON }}-${{ env.CACHE_VERSION }}-
+
+      # Self-heal a cold/partial cache. The backtest's --retrain-every mode
+      # trains isolated block artifacts under data/models/backtest/.
+      - name: Ensure historical tables exist
+        run: |
+          if [ ! -f data/processed/player_gw.parquet ] \
+             || [ ! -f data/processed/player_match.parquet ] \
+             || [ ! -f data/processed/fixtures.parquet ]; then
+            echo "Historical processed tables missing — backfill and build."
+            uv run fplai backfill
+            uv run fplai build
+          else
+            echo "Historical processed tables restored from cache."
+          fi
+
+      - name: Run leakage-checked walk-forward backtest
+        env:
+          BACKTEST_SEASON: ${{ inputs.season }}
+          BACKTEST_GWS: ${{ inputs.gws }}
+          RETRAIN_EVERY: ${{ inputs.retrain_every }}
+        run: |
+          args=(backtest --season "$BACKTEST_SEASON" --gws "$BACKTEST_GWS")
+          if [ -n "$RETRAIN_EVERY" ]; then
+            args+=(--retrain-every "$RETRAIN_EVERY")
+          fi
+          uv run fplai "${args[@]}"
+
+      - name: Summarize backtest result
+        if: always()
+        env:
+          BACKTEST_SEASON: ${{ inputs.season }}
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          candidates = sorted(
+              Path("data/backtests").glob(f"{int(__import__('os').environ['BACKTEST_SEASON'])}-gw*/result.json"),
+              key=lambda p: p.stat().st_mtime,
+              reverse=True,
+          )
+          if not candidates:
+              print("No backtest result.json was written.")
+              raise SystemExit(0)
+
+          result_path = candidates[0]
+          result = json.loads(result_path.read_text())
+          metrics = result.get("metrics", {})
+          quality = metrics.get("decision_quality", {})
+          lines = [
+              "### PITCHSIDE walk-forward backtest",
+              "",
+              f"- Result: `{result_path}`",
+              f"- Season: {result.get('season')}; GWs: {result.get('gws')}",
+              f"- Mode: {result.get('mode')}",
+              "",
+              "| Policy | Points | Points/GW | Hits | Transfers |",
+              "|---|---:|---:|---:|---:|",
+          ]
+          for name, policy in quality.get("policies", {}).items():
+              lines.append(
+                  f"| {name} | {policy.get('total_points')} | {policy.get('points_per_gw')} "
+                  f"| {policy.get('total_hit_points')} | {policy.get('total_transfers')} |"
+              )
+          lines += ["", "| Comparison | Delta | W-T-L | Mean delta/GW |", "|---|---:|---:|---:|"]
+          for name, comp in quality.get("comparisons", {}).items():
+              wtl = f"{comp.get('gws_won')}-{comp.get('gws_tied')}-{comp.get('gws_lost')}"
+              lines.append(
+                  f"| {name} | {comp.get('points_delta')} | {wtl} "
+                  f"| {comp.get('mean_points_delta_per_gw')} |"
+              )
+          lines += [
+              "",
+              f"- xP coverage: {metrics.get('coverage', {}).get('realized_row_coverage_pct')}% "
+              f"of realized player-GW rows had predictions.",
+              f"- Leakage warnings: {len(result.get('leakage_warnings', []))}",
+          ]
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("\n".join(lines) + "\n")
+          print(f"Wrote summary from {result_path}")
+          PY
+
+      # Keep the warmed data and block-specific retrained models for the next run.
+      - name: Save historical data cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/raw
+            data/processed
+            data/models
+          key: fpl-data-${{ env.CACHE_SEASON }}-${{ env.CACHE_VERSION }}-${{ github.run_id }}
+
+      - name: Upload backtest reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitchside-backtest-${{ inputs.season }}-${{ github.run_number }}
+          path: backend/data/backtests/
+          if-no-files-found: warn
+          retention-days: 90
