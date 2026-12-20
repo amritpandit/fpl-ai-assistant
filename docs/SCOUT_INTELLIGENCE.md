@@ -10,7 +10,11 @@ source-aware research endpoints.
 Open the Research tab after unlocking the desk. The page uses the same published
 player index as the dashboard, so it works in the API-backed and static data
 modes. It supports player and club search, position filters, differential
-filtering, sortable projections, price/value and no-appearance risk.
+filtering, sortable projections, price/value and no-appearance risk. The
+Fixtures page also ranks goalkeeper/defence club-pair rotations from modelled
+clean-sheet probabilities; these are club-level research aids, not player-level
+solver recommendations. The dashboard selected-by exposure panel is an
+ownership proxy, not official effective ownership.
 
 ## API routes
 
@@ -24,7 +28,8 @@ All endpoints are under /api/research:
 - GET /team-news returns only roster news, status and availability fields
   present in the latest processed data.
 - GET /rotation-pairs ranks two-club goalkeeper/defence rotations using the
-  modelled clean-sheet probabilities in team fixture forecasts.
+  modelled clean-sheet probabilities in team fixture forecasts. The Fixtures UI
+  uses the same probabilities to rank and show the weekly club choice.
 
 Prices in processed FPL artefacts are stored in tenths of a million. The API
 normalises value per £m accordingly.

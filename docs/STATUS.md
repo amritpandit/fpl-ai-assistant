@@ -1,5 +1,37 @@
 # STATUS.md — what works today
 
+## PITCHSIDE release update — 2026-12-20
+
+The public PWA has been deployed at
+https://amritpandit.github.io/fpl-ai-assistant/. December delivery adds:
+
+- **Full-window chip-to-transfer alignment**: the daily workflow now runs the
+  Monte Carlo chip simulation before the transfer optimizer. The optimizer uses
+  the highest-E[gain] joint schedule as a scenario for its current multi-GW MILP:
+  chip weeks inside the horizon are forced and other available chips are held
+  outside that horizon. Explicit/manual directives win; an infeasible constrained
+  solve retries the original solve. A freshness check rejects same-GW simulation
+  reports older than the current predictions.
+- **Chip review flags** in Planner for early chip cascades, disagreement between
+  the transfer plan and simulation verdict, and low-value Free Hit placements.
+- **Field exposure proxy** in the dashboard and ownership/news columns in Research.
+  This is xP × selected-by ownership only; it is not official effective ownership
+  because a representative field captaincy / EO sample is not yet ingested.
+- **Fixture rotation research**: goalkeeper/defence club-pair rotation rankings from
+  the model's clean-sheet probabilities, with explicit club-level limitations.
+
+The chip alignment is a scenario-conditioned transfer solve, **not** a fully
+joint re-optimization of transfers and all chip decisions over the entire season.
+The simulator still uses a fixed no-chip backbone, bounded Wildcard/Free Hit
+segments, independent chip-gain rollouts, current prices, and frozen predictions.
+Those approximations remain visible in the model report and should be validated
+against a full weekly re-solve backtest before stronger claims are made.
+
+`no_transfer_last_gws=2` was already active in `run_optimize`; it is not a new
+December feature. The older known-gap list below records its original research
+context.
+
+
 Last updated: 2026-08-19 (GW1 final-call pass — see below; adjudication record
 in `research/gw1-final-call-2026.md`). Previous pass 2026-08-11 (pre-GW1
 research + upgrade pass — "August 2026 upgrade pass" below; synthesis in
@@ -429,11 +461,12 @@ time in memory; artifacts on disk are untouched.
    plan trajectory shows BB GW1 etc.; read the chip_advice verdicts, not the
    plan, for timing), WC/FH sim gains are segment-local lower bounds, and
    `p_beats_hold` is an option-value upper bound for holding (see the Season
-   simulation section). Follow-ups from `research/chip-strategy-verdict.md`
-   not yet implemented: transfer-depth tail (`no_transfer_last_gws≈2` needs a
-   new MILP constraint), decay 0.84→0.90 sensitivity run, chip-timing
-   guardrail warnings, EO/field-risk annotation, feeding sim-chosen chip weeks
-   back into the transfer solve as constraints.
+   simulation section). Follow-ups from `research/chip-strategy-verdict.md`: chip-timing review
+   warnings and scenario-based transfer-solve alignment are now implemented
+   (2026-12-20); `no_transfer_last_gws=2` was already active in the pipeline.
+   Still open: decay 0.84→0.90 sensitivity experiment; actual EO/field-risk
+   objective using a representative captaincy/ownership sample; and a true
+   joint season-policy solve rather than the current fixed-backbone scenario.
 7. **Odds cover only the events bookmakers have posted** (GW1 today); later GWs
    are pure Dixon-Coles until lines appear — by design, and the pre-deadline
    snapshot archive fixes the old closing-line leakage caveat from GW1 onward.

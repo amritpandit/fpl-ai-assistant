@@ -1408,6 +1408,24 @@ def _load_chip_sim_report(processed: Path, season: int, start_gw: int) -> Any | 
     path = processed / "chip_sim_report.json"
     if not path.exists():
         return None
+
+    # Matching season/GW is insufficient: the data cache can restore yesterday's
+    # report. Never constrain today's solve with a simulation older than either
+    # prediction frame. The simulator writes its report after consuming both files.
+    prediction_inputs = [
+        processed / "predictions_gw.parquet",
+        processed / "predictions.parquet",
+    ]
+    existing_inputs = [p for p in prediction_inputs if p.exists()]
+    if existing_inputs and path.stat().st_mtime_ns < max(
+        p.stat().st_mtime_ns for p in existing_inputs
+    ):
+        console.print(
+            "  [yellow]chip_sim_report.json predates the current predictions — "
+            "ignoring stale schedule guidance[/yellow]"
+        )
+        return None
+
     from fplai.optimizer.season_sim import ChipSimReport
 
     try:

@@ -600,3 +600,46 @@ def test_predict_live_mode_synthesizes_upcoming_fixtures(
     assert pred["xp"].between(-2, 25).all()
     # the synthesized pool must rank plausibly: xp correlates with price
     assert pred["xp"].corr(pred["price"].astype(float)) > 0.3
+
+
+def test_load_chip_sim_report_rejects_report_older_than_predictions(tmp_path: Path) -> None:
+    import os
+
+    from fplai.optimizer.season_sim import BackboneQuality, ChipSimReport
+
+    report = ChipSimReport(
+        season=2026,
+        window_first_gw=5,
+        window_last_gw=19,
+        n_rollouts=100,
+        seed=0,
+        chips=[],
+        stats=[],
+        verdicts=[],
+        schedules=[],
+        backbone=BackboneQuality(
+            objective=100.0,
+            gap=0.01,
+            solve_seconds=1.0,
+            status="optimal",
+            horizon=15,
+        ),
+        assumptions=[],
+        appearance_source="sample_minutes",
+    )
+    report_path = tmp_path / "chip_sim_report.json"
+    report_path.write_text(report.model_dump_json())
+    gw_path = _write_parquet(tmp_path / "predictions_gw.parquet", 1)
+    fx_path = _write_parquet(tmp_path / "predictions.parquet", 1)
+
+    os.utime(report_path, ns=(1_000_000_000, 1_000_000_000))
+    os.utime(gw_path, ns=(2_000_000_000, 2_000_000_000))
+    os.utime(fx_path, ns=(2_000_000_000, 2_000_000_000))
+    assert pipeline._load_chip_sim_report(tmp_path, 2026, 5) is None
+
+    os.utime(report_path, ns=(3_000_000_000, 3_000_000_000))
+    loaded = pipeline._load_chip_sim_report(tmp_path, 2026, 5)
+    assert loaded is not None
+    assert loaded.season == 2026
+    assert loaded.window_first_gw == 5
+
