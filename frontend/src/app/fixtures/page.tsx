@@ -84,6 +84,73 @@ function buildRows(fixtures: FixtureOutlook[]): { rows: TeamRow[]; gws: number[]
   };
 }
 
+interface RotationWeek {
+  gw: number;
+  selected: string;
+  expectedCs: number;
+}
+
+interface RotationPair {
+  key: string;
+  teams: [string, string];
+  expectedCs: number;
+  averagePerGw: number;
+  weeks: RotationWeek[];
+}
+
+/** Sum a club's clean-sheet probabilities for every fixture in a GW.
+ * A blank GW is a genuine zero; missing probabilities on a played fixture stay unknown.
+ */
+function expectedCleanSheets(row: TeamRow, gw: number): number | null {
+  const cells = row.cells.get(gw) ?? [];
+  if (cells.length === 0) return 0;
+  if (cells.some((cell) => cell.pCs === null || !Number.isFinite(cell.pCs))) return null;
+  return cells.reduce((sum, cell) => sum + (cell.pCs ?? 0), 0);
+}
+
+/** Rank two-club keeper/defence rotations using the same team CS model as the ticker. */
+function buildRotationPairs(rows: TeamRow[], gws: number[]): RotationPair[] {
+  const pairs: RotationPair[] = [];
+  const window = gws.slice(0, 10);
+  if (window.length === 0) return pairs;
+
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = i + 1; j < rows.length; j++) {
+      const first = rows[i];
+      const second = rows[j];
+      const weeks: RotationWeek[] = [];
+      let expectedCs = 0;
+
+      for (const gw of window) {
+        const firstCs = expectedCleanSheets(first, gw);
+        const secondCs = expectedCleanSheets(second, gw);
+        if (firstCs === null || secondCs === null) continue;
+        const useFirst = firstCs >= secondCs;
+        const selected = useFirst ? first : second;
+        const value = Math.max(firstCs, secondCs);
+        expectedCs += value;
+        weeks.push({ gw, selected: selected.short, expectedCs: value });
+      }
+
+      if (weeks.length === 0) continue;
+      pairs.push({
+        key: [first.code, second.code].join("-"),
+        teams: [first.short, second.short],
+        expectedCs,
+        averagePerGw: expectedCs / weeks.length,
+        weeks,
+      });
+    }
+  }
+
+  return pairs.sort(
+    (a, b) =>
+      b.averagePerGw - a.averagePerGw ||
+      b.expectedCs - a.expectedCs ||
+      a.key.localeCompare(b.key),
+  );
+}
+
 /** Higher = better fixture for this club under the chosen lens. */
 function cellScore(cell: Cell, lens: Lens): number | null {
   if (lens === "attack") return cell.xgFor;
@@ -141,6 +208,11 @@ export default function FixturesPage() {
     if (sortByEase) rows.sort((a, b) => b.avg - a.avg);
     return { gws, rows, scores };
   }, [built, lens, fromGw, toGw, sortByEase]);
+
+  const rotations = useMemo(
+    () => (built && view ? buildRotationPairs(built.rows, view.gws) : []),
+    [built, view],
+  );
 
   if (error) return <EmptyState title="NO FIXTURE OUTLOOK" detail={OFFLINE_HINT} />;
 
@@ -304,6 +376,60 @@ export default function FixturesPage() {
             </table>
           </ScrollFade>
         )}
+      </Card>
+
+      <Card className="mt-5">
+        <div className="flex flex-wrap items-end justify-between gap-2 border-b border-hairline-soft px-4 py-3">
+          <div>
+            <div className="microlabel">GOALKEEPER / DEFENCE RESEARCH</div>
+            <h2 className="display mt-1 text-xl text-ink">ROTATION PAIRS</h2>
+          </div>
+          <span className="microlabel">
+            TOP {Math.min(rotations.length, 8)} · {view?.gws.slice(0, 10).length ?? 0} GWs
+          </span>
+        </div>
+        {isLoading ? (
+          <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
+            {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-28" />)}
+          </div>
+        ) : rotations.length ? (
+          <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
+            {rotations.slice(0, 8).map((pair, i) => (
+              <div key={pair.key} className="rounded border border-hairline-soft bg-raised/40 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] text-ink-dim">#{i + 1} ROTATION</span>
+                  <span className="font-mono text-[10px] text-pitch-bright">
+                    {pair.averagePerGw.toFixed(2)} CS/GW
+                  </span>
+                </div>
+                <div className="display mt-2 text-lg text-ink">
+                  {pair.teams[0]} <span className="text-ink-dim">+</span> {pair.teams[1]}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {pair.weeks.map((week) => (
+                    <span
+                      key={week.gw}
+                      title={`GW${week.gw}: ${week.selected}, ${week.expectedCs.toFixed(2)} expected clean sheets`}
+                      className="rounded-sm border border-hairline-soft px-1.5 py-1 font-mono text-[9px] text-ink-mid"
+                    >
+                      {week.gw}: {week.selected}
+                    </span>
+                  ))}
+                </div>
+                <div className="mt-2 font-mono text-[9px] text-ink-dim">
+                  {pair.expectedCs.toFixed(2)} EXPECTED CS ACROSS {pair.weeks.length} GWs
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="px-4 py-6 text-[12px] text-ink-dim">
+            Rotation pairs are unavailable until clean-sheet probabilities are published for the selected fixture window.
+          </p>
+        )}
+        <p className="border-t border-hairline-soft px-4 py-2.5 text-[10px] leading-relaxed text-ink-dim">
+          Each week selects the club with the higher modelled clean-sheet expectation. Pair scores are club-level estimates, not a player-level transfer recommendation; they exclude saves, bonus, price, minutes and individual rotation risk.
+        </p>
       </Card>
 
       <p className="microlabel mt-3">
