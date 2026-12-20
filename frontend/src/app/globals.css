@@ -35,10 +35,11 @@
   --color-s3: #199e70;
   --color-s4: #c98500;
 
-  /* typography is the brand */
-  --font-display: var(--font-archivo), sans-serif;
-  --font-sans: var(--font-plex-sans), sans-serif;
-  --font-mono: var(--font-plex-mono), monospace;
+  /* Offline-first system stacks: avoid build-time Google Font downloads.
+     These preserve the display / sans / mono roles across Android, iOS and desktop. */
+  --font-display: "Arial Black", "Franklin Gothic Heavy", Impact, sans-serif;
+  --font-sans: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 }
 
 html {

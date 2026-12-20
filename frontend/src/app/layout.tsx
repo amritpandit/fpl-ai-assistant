@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import { Archivo_Black, IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
 import { GateShell } from "@/components/Gate";
 import { Nav } from "@/components/Nav";
@@ -7,24 +6,6 @@ import { PWAControls } from "@/components/PWAControls";
 import { Ticker } from "@/components/Ticker";
 
 const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/$/, "");
-
-const archivo = Archivo_Black({
-  variable: "--font-archivo",
-  weight: "400",
-  subsets: ["latin"],
-});
-
-const plexSans = IBM_Plex_Sans({
-  variable: "--font-plex-sans",
-  weight: ["400", "500", "600"],
-  subsets: ["latin"],
-});
-
-const plexMono = IBM_Plex_Mono({
-  variable: "--font-plex-mono",
-  weight: ["400", "500", "600"],
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: "PITCHSIDE — the quant desk for football",
@@ -51,7 +32,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${archivo.variable} ${plexSans.variable} ${plexMono.variable} h-full antialiased`}
+      className="h-full antialiased"
     >
       <head>
         <link rel="manifest" href={`${BASE_PATH}/manifest.webmanifest`} />
