@@ -816,6 +816,9 @@ def _chip_guardrail_warnings(
             "full-window Monte Carlo timing before committing to multiple early set-1 chips."
         )
 
+    plan_gws = _get(plan, "gws", []) or []
+    current_gw = int(_get(plan_gws[0], "gw")) if plan_gws and _get(plan_gws[0], "gw") is not None else None
+
     for item in advice:
         planned = item.planned_gw
         recommended = item.recommended_gw
@@ -825,15 +828,25 @@ def _chip_guardrail_warnings(
                 f"GW{planned}, while the full-window simulation recommends GW{recommended}. "
                 "Review the opportunity cost before acting."
             )
+        # e_gain_now is explicitly the gain from playing in the CURRENT GW. Do
+        # not compare it with a later planned week. For a future placement, use
+        # best_ev only when its recorded best_gw matches that exact planned GW.
+        planned_gain = (
+            item.e_gain_now
+            if planned is not None and planned == current_gw
+            else item.best_ev
+            if planned is not None and item.best_gw == planned
+            else None
+        )
         if (
             item.chip.lower().startswith("fh")
             and planned is not None
-            and item.e_gain_now is not None
-            and item.e_gain_now < 6.0
+            and planned_gain is not None
+            and planned_gain < 6.0
         ):
             warnings.append(
                 f"Free Hit is scheduled for GW{planned} with an estimated mean gain of "
-                f"{item.e_gain_now:.1f} xP. Review whether a broken squad or fixture week "
+                f"{planned_gain:.1f} xP. Review whether a broken squad or fixture week "
                 "justifies playing below the ~6 xP planning benchmark."
             )
 

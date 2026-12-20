@@ -868,7 +868,7 @@ def test_chip_timing_guardrails_are_advisory() -> None:
         ChipAdvice(
             chip="fh1",
             verdict="play",
-            planned_gw=2,
+            planned_gw=1,
             e_gain_now=4.2,
         ),
     ]
@@ -878,3 +878,13 @@ def test_chip_timing_guardrails_are_advisory() -> None:
     assert any("Early chip cascade" in warning for warning in warnings)
     assert any("timing disagreement" in warning for warning in warnings)
     assert any("Free Hit" in warning and "4.2 xP" in warning for warning in warnings)
+
+    # e_gain_now is only this GW's gain; it must not be misapplied to a future
+    # Free Hit week when the future-week estimate is unavailable.
+    future_fh = [
+        ChipAdvice(chip="fh1", verdict="play", planned_gw=3, e_gain_now=4.2)
+    ]
+    future_warnings = plans._chip_guardrail_warnings(
+        {"gws": [{"gw": 1}]}, future_fh
+    )
+    assert not any("Free Hit" in warning for warning in future_warnings)
