@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/$/, "");
 const IS_STATIC = process.env.NEXT_PUBLIC_STATIC === "1";
@@ -10,46 +10,76 @@ type InstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 };
 
-function isStandalone(): boolean {
+function subscribeOnline(onChange: () => void): () => void {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+function getOnlineSnapshot(): boolean {
+  return navigator.onLine;
+}
+
+function subscribeStandalone(onChange: () => void): () => void {
+  const media = window.matchMedia("(display-mode: standalone)");
+  media.addEventListener("change", onChange);
+  window.addEventListener("appinstalled", onChange);
+  return () => {
+    media.removeEventListener("change", onChange);
+    window.removeEventListener("appinstalled", onChange);
+  };
+}
+
+function getStandaloneSnapshot(): boolean {
   return (
     window.matchMedia("(display-mode: standalone)").matches ||
     (window.navigator as Navigator & { standalone?: boolean }).standalone === true
   );
 }
 
+function getAppleMobileSnapshot(): boolean {
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
+const subscribeNever = () => () => {};
+const getServerOnlineSnapshot = () => true;
+const getServerFalseSnapshot = () => false;
+
 export function PWAControls() {
-  const [online, setOnline] = useState(true);
-  const [installed, setInstalled] = useState(false);
+  const online = useSyncExternalStore(
+    subscribeOnline,
+    getOnlineSnapshot,
+    getServerOnlineSnapshot,
+  );
+  const installed = useSyncExternalStore(
+    subscribeStandalone,
+    getStandaloneSnapshot,
+    getServerFalseSnapshot,
+  );
+  const appleMobile = useSyncExternalStore(
+    subscribeNever,
+    getAppleMobileSnapshot,
+    getServerFalseSnapshot,
+  );
+  const iosHelp = appleMobile && !installed;
+
   const [serviceWorkerReady, setServiceWorkerReady] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
-  const [iosHelp, setIosHelp] = useState(false);
 
   useEffect(() => {
     let active = true;
-    setOnline(navigator.onLine);
-
-    const standalone = isStandalone();
-    setInstalled(standalone);
-
-    const isAppleMobile =
-      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    setIosHelp(isAppleMobile && !standalone);
-
-    const handleOnline = () => setOnline(true);
-    const handleOffline = () => setOnline(false);
     const handleInstallPrompt = (event: Event) => {
       event.preventDefault();
       setInstallPrompt(event as InstallPromptEvent);
     };
-    const handleInstalled = () => {
-      setInstalled(true);
-      setInstallPrompt(null);
-      setIosHelp(false);
-    };
+    const handleInstalled = () => setInstallPrompt(null);
 
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
     window.addEventListener("beforeinstallprompt", handleInstallPrompt);
     window.addEventListener("appinstalled", handleInstalled);
 
@@ -70,8 +100,6 @@ export function PWAControls() {
 
     return () => {
       active = false;
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
       window.removeEventListener("beforeinstallprompt", handleInstallPrompt);
       window.removeEventListener("appinstalled", handleInstalled);
     };
@@ -82,8 +110,7 @@ export function PWAControls() {
     if (!deferred) return;
     try {
       await deferred.prompt();
-      const choice = await deferred.userChoice;
-      if (choice.outcome === "accepted") setInstalled(true);
+      await deferred.userChoice;
     } catch (error) {
       console.warn("PITCHSIDE installation was not completed.", error);
     } finally {

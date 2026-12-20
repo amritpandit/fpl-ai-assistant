@@ -114,7 +114,7 @@ export default function ResearchPage() {
           <div className="microlabel">RESEARCH / PLAYER SCANNER</div>
           <h1 className="display mt-2 text-3xl text-ink sm:text-4xl">RESEARCH STUDIO</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-dim">
-            Explore the model's player projections, availability risk, value and differential potential.
+            Explore the model&apos;s player projections, availability risk, value and differential potential.
             Select a player to open the full profile.
           </p>
         </div>
