@@ -21,6 +21,7 @@ from fplai.backtest import (
     BacktestParams,
     BacktestResult,
     apply_autosubs,
+    compute_decision_quality_metrics,
     compute_xp_metrics,
     last5_xp_frame,
     replay,

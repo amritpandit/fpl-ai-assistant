@@ -311,9 +311,12 @@ def test_run_backtest_calls_harness_run(monkeypatch: pytest.MonkeyPatch) -> None
     calls: dict[str, Any] = {}
     harness = types.ModuleType("fplai.backtest.harness")
 
-    def run(*, season: int, gws: list[int] | None = None) -> dict[str, int]:
+    def run(
+        *, season: int, gws: list[int] | None = None, retrain_every: int | None = None
+    ) -> dict[str, int]:
         calls["season"] = season
         calls["gws"] = gws
+        calls["retrain_every"] = retrain_every
         return {"season": season}
 
     harness.run = run  # type: ignore[attr-defined]
@@ -323,7 +326,7 @@ def test_run_backtest_calls_harness_run(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setitem(sys.modules, "fplai.backtest.harness", harness)
 
     assert pipeline.run_backtest(2025, [30, 31]) == {"season": 2025}
-    assert calls == {"season": 2025, "gws": [30, 31]}
+    assert calls == {"season": 2025, "gws": [30, 31], "retrain_every": None}
 
 
 def test_parse_gws() -> None:
@@ -389,14 +392,31 @@ def test_cli_optimize_reports_missing_predictions(monkeypatch: pytest.MonkeyPatc
     assert "missing" in result.output
 
 
-def test_cli_backtest_passes_parsed_gws(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[tuple[int, list[int] | None]] = []
+def test_cli_backtest_passes_parsed_gws_and_retrain_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[int, list[int] | None, int | None]] = []
     monkeypatch.setattr(
-        pipeline, "run_backtest", lambda season, gws=None: seen.append((season, gws))
+        pipeline,
+        "run_backtest",
+        lambda season, gws=None, *, retrain_every=None: seen.append(
+            (season, gws, retrain_every)
+        ),
     )
-    result = runner.invoke(app, ["backtest", "--season", "2025", "--gws", "30..32"])
+    result = runner.invoke(
+        app,
+        [
+            "backtest",
+            "--season",
+            "2025",
+            "--gws",
+            "30..32",
+            "--retrain-every",
+            "1",
+        ],
+    )
     assert result.exit_code == 0
-    assert seen == [(2025, [30, 31, 32])]
+    assert seen == [(2025, [30, 31, 32], 1)]
 
 
 def test_cli_backtest_missing_harness_exits_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:
