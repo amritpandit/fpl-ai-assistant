@@ -396,11 +396,12 @@ def run_refresh() -> None:
     The data portion (snapshot -> incremental pulls -> build) is fully wired
     and must succeed; the model stages are best-effort so `fplai refresh`
     stays exit-0: train is never run automatically (run `fplai train`);
-    predict, optimize and then the chip-timing simulation run when artifacts
-    exist, each logging and continuing on failure.  In live mode predict
-    defaults its window to the end of the current chip window (GW19 pre-GW20)
-    so the simulation has full coverage.  In pre-launch mode the refresh ends
-    by printing the launch-watch status (season state) prominently.
+    predict runs first, then the full-window chip simulation, then the transfer
+    optimizer so the same run's chip schedule can guide the MILP. If prediction
+    fails, both downstream model stages are skipped rather than reusing stale
+    forecasts. In live mode predict extends to the chip-window end (GW19
+    pre-GW20) so the simulation has full coverage. In pre-launch mode the
+    refresh ends by printing the launch-watch status prominently.
     """
     state = run_snapshot()
     console.print("[bold]refresh[/bold]: incremental pulls")
@@ -423,23 +424,29 @@ def run_refresh() -> None:
             from fplai.models.sampler import chip_window_end
 
             through = chip_window_end(state.season, int(state.next_gw))
+        predict_ok = False
         try:
             run_predict(through_gw=through)
+            predict_ok = True
         except Exception as exc:  # noqa: BLE001 - refresh must stay exit-0
             console.print(f"[bold]predict[/bold]: [yellow]failed: {exc}[/yellow] (skipping)")
-        try:
-            run_optimize()
-        except Exception as exc:  # noqa: BLE001 - refresh must stay exit-0
-            console.print(f"[bold]optimize[/bold]: [yellow]failed: {exc}[/yellow] (skipping)")
-        try:
-            run_simulate()
-        except Exception as exc:  # noqa: BLE001 - refresh must stay exit-0
-            console.print(f"[bold]simulate[/bold]: [yellow]failed: {exc}[/yellow] (skipping)")
+        if predict_ok:
+            try:
+                run_simulate()
+            except Exception as exc:  # noqa: BLE001 - refresh must stay exit-0
+                console.print(f"[bold]simulate[/bold]: [yellow]failed: {exc}[/yellow] (skipping)")
+            try:
+                run_optimize()
+            except Exception as exc:  # noqa: BLE001 - refresh must stay exit-0
+                console.print(f"[bold]optimize[/bold]: [yellow]failed: {exc}[/yellow] (skipping)")
+        else:
+            console.print("[bold]simulate[/bold]: skipped (prediction refresh failed)")
+            console.print("[bold]optimize[/bold]: skipped (prediction refresh failed)")
     else:
         console.print("[bold]train[/bold]: no model artifacts yet — run `fplai train` (skipping)")
         console.print("[bold]predict[/bold]: skipped (no model artifacts)")
-        console.print("[bold]optimize[/bold]: skipped (no model artifacts)")
         console.print("[bold]simulate[/bold]: skipped (no model artifacts)")
+        console.print("[bold]optimize[/bold]: skipped (no model artifacts)")
     _print_launch_watch(state)
     console.print("[bold]refresh[/bold]: data refresh complete")
 

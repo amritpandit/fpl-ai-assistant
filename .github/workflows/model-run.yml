@@ -222,7 +222,7 @@ jobs:
             echo "| snapshot | ${{ steps.snapshot.outcome }} |"
             echo "| build | ${{ steps.build.outcome }} |"
             echo "| predict | ${{ steps.predict.outcome }} |"
-            echo "| optimize (best-effort) | ${{ steps.optimize.outcome }} |"
             echo "| simulate (best-effort) | ${{ steps.simulate.outcome }} |"
+            echo "| optimize (best-effort) | ${{ steps.optimize.outcome }} |"
             echo "| publish-static | ${{ steps.publish.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"

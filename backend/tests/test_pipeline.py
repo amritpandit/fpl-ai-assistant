@@ -163,7 +163,7 @@ def test_run_refresh_predicts_when_artifacts_exist(
     monkeypatch.setattr(pipeline, "run_simulate", lambda: order.append("simulate"))
 
     pipeline.run_refresh()
-    assert order == ["predict", "optimize", "simulate"]
+    assert order == ["predict", "simulate", "optimize"]
     # pre-launch / between-seasons state (next_gw=None) -> no through-gw extension
     assert seen_kwargs == [{"through_gw": None}]
 
@@ -205,14 +205,17 @@ def test_run_refresh_stays_exit_zero_when_predict_fails(
     (models / "manifest.json").write_text("{}")
     monkeypatch.setattr(config, "MODELS_DIR", models)
 
+    downstream: list[str] = []
+
     def boom(**kwargs: object) -> None:
         raise RuntimeError("predict blew up")
 
     monkeypatch.setattr(pipeline, "run_predict", boom)
-    monkeypatch.setattr(pipeline, "run_optimize", lambda: None)
-    monkeypatch.setattr(pipeline, "run_simulate", lambda: None)
+    monkeypatch.setattr(pipeline, "run_optimize", lambda: downstream.append("optimize"))
+    monkeypatch.setattr(pipeline, "run_simulate", lambda: downstream.append("simulate"))
     pipeline.run_refresh()  # must not raise
     assert "predict blew up" in capsys.readouterr().out
+    assert downstream == []  # never reuse stale forecasts after prediction failure
 
 
 def test_refresh_pulls_survive_aux_source_failures(monkeypatch: pytest.MonkeyPatch) -> None:
