@@ -388,6 +388,22 @@ export default function PlannerPage() {
         right={<span className="microlabel">{solveMeta}</span>}
       />
 
+      {rec.chip_warnings?.length ? (
+        <Card>
+          <CardHead label="CHIP-TIMING REVIEW FLAGS" right={`${rec.chip_warnings.length} TO REVIEW`} />
+          <div className="space-y-2 px-4 py-3">
+            {rec.chip_warnings.map((warning) => (
+              <p key={warning} className="border-l-2 border-warn pl-3 text-[12px] leading-relaxed text-ink-mid">
+                {warning}
+              </p>
+            ))}
+            <p className="text-[10px] leading-relaxed text-ink-dim">
+              These are advisory guardrails, not hard constraints. The final decision should account for team news and your risk preference.
+            </p>
+          </div>
+        </Card>
+      ) : null}
+
       <Card>
         <CardHead
           label="MULTI-GW PLAN"

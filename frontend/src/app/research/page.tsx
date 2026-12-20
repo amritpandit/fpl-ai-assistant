@@ -98,6 +98,7 @@ export default function ResearchPage() {
 
   const best = players.length ? Math.max(...players.map((player) => nextXp(player, gw))) : 0;
   const highRisk = allPlayers.filter((player) => risk(player, gw) >= 0.5).length;
+  const newsCount = allPlayers.filter((player) => player.news?.trim()).length;
   const sortOptions: Array<{ value: SortKey; label: string }> = [
     { value: "xp", label: "Next GW xP" },
     { value: "horizon", label: "Horizon xP" },
@@ -134,10 +135,11 @@ export default function ResearchPage() {
         <EmptyState title="Research data unavailable" detail="Run the data refresh and prediction pipeline, then reload this page." />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
             <StatCard label="PLAYER UNIVERSE" value={allPlayers.length.toString()} detail="Players with model forecasts" />
             <StatCard label="TOP NEXT-GW xP" value={best.toFixed(2)} detail="Highest forecast in current filter" />
             <StatCard label="HIGH APPEARANCE RISK" value={highRisk.toString()} detail="q0 ≥ 50% across player universe" />
+            <StatCard label="TEAM NEWS FLAGS" value={newsCount.toString()} detail="Players with sourced FPL news text" />
             <StatCard label="RESEARCH RESULTS" value={players.length.toString()} detail="Rows matching current filters" />
           </div>
 
@@ -197,11 +199,13 @@ export default function ResearchPage() {
             </div>
 
             <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[760px] border-collapse text-left">
+              <table className="w-full min-w-[1040px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-hairline text-[10px] text-ink-dim">
                     <th className="px-2 py-2 font-mono">PLAYER</th>
                     <th className="px-2 py-2 font-mono">CLUB</th>
+                    <th className="px-2 py-2 text-right font-mono">OWN %</th>
+                    <th className="px-2 py-2 font-mono">SOURCED NEWS</th>
                     <th className="px-2 py-2 font-mono">POS</th>
                     <th className="px-2 py-2 text-right font-mono">PRICE</th>
                     <th className="px-2 py-2 text-right font-mono">NEXT xP</th>
@@ -219,6 +223,12 @@ export default function ResearchPage() {
                         </Link>
                       </td>
                       <td className="px-2 py-2.5 font-mono text-[11px] text-ink-dim">{player.team_short}</td>
+                      <td className="px-2 py-2.5 text-right font-mono text-[11px] text-ink">{player.ownership === null ? "—" : `${player.ownership.toFixed(1)}%`}</td>
+                      <td className="max-w-[260px] px-2 py-2.5 text-[11px] text-ink-dim">
+                        <span title={player.news ?? ""} className="block truncate">
+                          {player.news?.trim() || "—"}
+                        </span>
+                      </td>
                       <td className="px-2 py-2.5 font-mono text-[11px] text-ink-dim">{player.position}</td>
                       <td className="px-2 py-2.5 text-right font-mono text-[11px] text-ink">{priceLabel(player.price)}</td>
                       <td className="px-2 py-2.5 text-right font-mono text-[11px] text-ink">{nextXp(player, gw).toFixed(2)}</td>
@@ -232,15 +242,15 @@ export default function ResearchPage() {
                     </tr>
                   ))}
                   {players.length === 0 ? (
-                    <tr><td colSpan={8} className="px-3 py-8 text-center text-sm text-ink-dim">No players match these filters.</td></tr>
+                    <tr><td colSpan={10} className="px-3 py-8 text-center text-sm text-ink-dim">No players match these filters.</td></tr>
                   ) : null}
                 </tbody>
               </table>
             </div>
             <p className="mt-3 text-[10px] leading-relaxed text-ink-dim">
               q0 is the modelled probability of no appearance. xP per £m uses the FPL price in £m.
-              The full statistical API reports underlying xG/xA, ownership and team-news fields only
-              when those source fields exist; it does not infer missing values.
+              Ownership and news are shown only when supplied by the FPL snapshot; selected-by % is not effective ownership.
+              Underlying xG/xA and other optional metrics remain unavailable unless a source provides them.
             </p>
           </Card>
         </>

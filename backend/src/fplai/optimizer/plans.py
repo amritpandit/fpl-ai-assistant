@@ -208,6 +208,7 @@ class Recommendation(BaseModel):
     expected_points: float = 0.0  # this GW, from the optimal plan
     objective: float = 0.0  # full-horizon plan objective
     chip_advice: list[ChipAdvice] = []
+    chip_warnings: list[str] = []  # review flags; never hard constraints
     dream_team: DreamTeam | None = None
     plan: dict[str, Any] = {}
     stability: list[StabilityEntry] = []
@@ -781,7 +782,62 @@ def apply_sim_to_recommendation(rec: Recommendation, chip_sim: Any) -> Recommend
         and " now beats holding in " not in bullet
     ]
     rationale.extend(_sim_chip_bullet(a) for a in merged if a.p_beats_hold is not None)
-    return rec.model_copy(update={"chip_advice": merged, "rationale": rationale})
+    warnings = _chip_guardrail_warnings(rec.plan, merged)
+    return rec.model_copy(
+        update={"chip_advice": merged, "chip_warnings": warnings, "rationale": rationale}
+    )
+
+
+def _chip_guardrail_warnings(
+    plan: Any, advice: Sequence[ChipAdvice]
+) -> list[str]:
+    """Evidence-informed chip-timing review flags; these never alter the MILP plan.
+
+    The flags follow docs/research/chip-strategy-verdict.md: surface an early
+    set-1 cascade, material disagreement between the horizon solve and the
+    full-window Monte Carlo recommendation, and a low-EV Free Hit. They are
+    prompts for human review, not universal rules or solver constraints.
+    """
+    placements: list[tuple[int, str]] = []
+    for row in _get(plan, "gws", []) or []:
+        chip = _get(row, "chip")
+        gw = _get(row, "gw")
+        if chip and gw is not None:
+            placements.append((int(gw), str(chip).lower()))
+
+    warnings: list[str] = []
+    early_set_one = sorted(
+        {chip for gw, chip in placements if gw < 5 and re.fullmatch(r"(?:wc|fh|bb|tc)1", chip)}
+    )
+    if len(early_set_one) >= 2:
+        labels = ", ".join(_chip_name(chip) for chip in early_set_one)
+        warnings.append(
+            f"Early chip cascade: {labels} are scheduled before GW5. Review the "
+            "full-window Monte Carlo timing before committing to multiple early set-1 chips."
+        )
+
+    for item in advice:
+        planned = item.planned_gw
+        recommended = item.recommended_gw
+        if planned is not None and recommended is not None and abs(planned - recommended) >= 2:
+            warnings.append(
+                f"{_chip_name(item.chip)} timing disagreement: the transfer plan schedules "
+                f"GW{planned}, while the full-window simulation recommends GW{recommended}. "
+                "Review the opportunity cost before acting."
+            )
+        if (
+            item.chip.lower().startswith("fh")
+            and planned is not None
+            and item.e_gain_now is not None
+            and item.e_gain_now < 6.0
+        ):
+            warnings.append(
+                f"Free Hit is scheduled for GW{planned} with an estimated mean gain of "
+                f"{item.e_gain_now:.1f} xP. Review whether a broken squad or fixture week "
+                "justifies playing below the ~6 xP planning benchmark."
+            )
+
+    return list(dict.fromkeys(warnings))
 
 
 # --------------------------------------------------------------------------------------
@@ -1193,6 +1249,7 @@ def build_recommendation(
         expected_points=expected_points,
         objective=objective,
         chip_advice=advice,
+        chip_warnings=_chip_guardrail_warnings(plan, advice),
         dream_team=dream,
         plan=_plan_dump(plan),
         stability=stability_entries,

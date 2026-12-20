@@ -147,6 +147,8 @@ export interface Recommendation {
   expected_points: number;
   objective: number;
   chip_advice: ChipAdvice[];
+  /** Advisory warnings from full-window chip timing checks. */
+  chip_warnings?: string[];
   dream_team: DreamTeam | null;
   plan: Partial<PlanResult>;
   stability: StabilityEntry[];

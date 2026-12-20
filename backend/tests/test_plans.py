@@ -848,3 +848,33 @@ class TestExecutionBullets:
             next_deadline_utc=self.DEADLINE,
         )
         assert any(b.startswith("EXECUTION:") for b in rec.rationale)
+
+
+
+def test_chip_timing_guardrails_are_advisory() -> None:
+    plan = {
+        "gws": [
+            {"gw": 1, "chip": "bb1"},
+            {"gw": 3, "chip": "tc1"},
+        ]
+    }
+    advice = [
+        ChipAdvice(
+            chip="bb1",
+            verdict="play",
+            planned_gw=1,
+            recommended_gw=8,
+        ),
+        ChipAdvice(
+            chip="fh1",
+            verdict="play",
+            planned_gw=2,
+            e_gain_now=4.2,
+        ),
+    ]
+
+    warnings = plans._chip_guardrail_warnings(plan, advice)
+
+    assert any("Early chip cascade" in warning for warning in warnings)
+    assert any("timing disagreement" in warning for warning in warnings)
+    assert any("Free Hit" in warning and "4.2 xP" in warning for warning in warnings)

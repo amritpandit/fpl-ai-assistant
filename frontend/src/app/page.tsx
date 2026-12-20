@@ -168,6 +168,62 @@ function CaptaincyCard({ index }: { index: PlayerIndex }) {
   );
 }
 
+function FieldExposureCard({ rec, index }: { rec: Recommendation; index: PlayerIndex }) {
+  const gw = index.nextGw;
+  const rows = [...index.byCode.values()]
+    .filter((player) => player.ownership !== null && (player.xpByGw.get(gw) ?? 0) > 0)
+    .sort((a, b) => {
+      const aScore = (a.xpByGw.get(gw) ?? 0) * (a.ownership ?? 0) / 100;
+      const bScore = (b.xpByGw.get(gw) ?? 0) * (b.ownership ?? 0) / 100;
+      return bScore - aScore;
+    })
+    .slice(0, 6);
+
+  return (
+    <Card>
+      <CardHead label="FIELD EXPOSURE" right={`GW${gw} · OWNERSHIP PROXY`} />
+      <div className="space-y-1 px-2 py-2">
+        {rows.length ? rows.map((player) => {
+          const covered = rec.squad.includes(player.player_code);
+          const xp = player.xpByGw.get(gw) ?? 0;
+          const exposure = xp * (player.ownership ?? 0) / 100;
+          return (
+            <Link
+              key={player.player_code}
+              href={`/players/${player.player_code}`}
+              className="grid grid-cols-[minmax(0,1fr)_3.2rem_3rem_4.2rem] items-center gap-2 rounded px-2 py-2 hover:bg-raised"
+            >
+              <span className="min-w-0 truncate text-[12px] font-medium text-ink">
+                {player.web_name}
+                <span className="ml-1.5 font-mono text-[9px] text-ink-dim">{player.team_short}</span>
+              </span>
+              <span className="text-right font-mono text-[10px] tnum text-ink-dim">
+                {(player.ownership ?? 0).toFixed(0)}%
+              </span>
+              <span className="text-right font-mono text-[10px] tnum text-ink">
+                {xp.toFixed(1)}
+              </span>
+              <span className={`text-right font-mono text-[9px] ${covered ? "text-pitch-bright" : "text-warn"}`}>
+                {covered ? "COVERED" : "OUTSIDE"}
+              </span>
+              <span className="col-span-4 pl-1 font-mono text-[9px] text-ink-dim">
+                EXPOSURE INDEX {exposure.toFixed(2)}
+              </span>
+            </Link>
+          );
+        }) : (
+          <p className="px-2 py-5 text-[12px] text-ink-dim">
+            Selected-by ownership is not available in this data snapshot.
+          </p>
+        )}
+      </div>
+      <p className="border-t border-hairline-soft px-3 py-2 text-[10px] leading-relaxed text-ink-dim">
+        Exposure index = model xP × selected-by %. This is a field-coverage proxy, not official effective ownership; captaincy multipliers are not included. Coverage is measured against the recommended squad.
+      </p>
+    </Card>
+  );
+}
+
 function TrendCard({ index }: { index: PlayerIndex }) {
   const top4 = useMemo(
     () => [...index.byCode.values()].sort((a, b) => b.xpHorizon - a.xpHorizon).slice(0, 4),
@@ -333,6 +389,7 @@ export default function DashboardPage() {
         <Pitches rec={rec} index={index} entryScoped={entryScoped} />
         <div className="space-y-5">
           <CaptaincyCard index={index} />
+          <FieldExposureCard rec={rec} index={index} />
           <MoversCard index={index} />
           <TrendCard index={index} />
         </div>
