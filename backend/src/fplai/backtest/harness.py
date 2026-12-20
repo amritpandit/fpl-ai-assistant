@@ -106,6 +106,7 @@ __all__ = [
     "PolicyLedger",
     "ScoredGw",
     "apply_autosubs",
+    "compute_decision_quality_metrics",
     "compute_xp_metrics",
     "last5_xp_frame",
     "replay",
@@ -1008,26 +1009,51 @@ def last5_xp_frame(
 def compute_xp_metrics(
     predictions: pd.DataFrame, season_pg: pd.DataFrame, gws: Sequence[int]
 ) -> dict[str, Any]:
-    """RMSE/MAE by return category, per position, and within-GW Spearman.
+    """Accuracy, ranking quality and realized-row coverage for one evaluation window.
 
-    Predictions are left-joined to realized ``player_gw`` points (players predicted but
-    absent from the realized table count as 0 points — they did not play). Categories per
-    §6: Zeros (0), Blanks (1-2), Tickers (3-4), Haulers (>=5).
+    Error buckets are based on realized points (Zeros 0, Blanks 1-2, Tickers 3-4,
+    Haulers >=5). Prediction coverage is reported separately so an incomplete player
+    universe cannot silently make the RMSE/MAE look better. Position × return-category
+    metrics expose the intersections hidden by either marginal view.
     """
     from scipy.stats import spearmanr
 
     keys = ["season", "gw", "player_code"]
     wanted = set(int(g) for g in gws)
+    missing_pred_cols = set(keys + ["xp"]) - set(predictions.columns)
+    missing_actual_cols = set(keys + ["total_points"]) - set(season_pg.columns)
+    if missing_pred_cols:
+        raise ValueError(f"predictions missing columns: {sorted(missing_pred_cols)}")
+    if missing_actual_cols:
+        raise ValueError(f"player_gw missing columns: {sorted(missing_actual_cols)}")
+
+    seasons = sorted(int(s) for s in season_pg["season"].dropna().unique())
+    if len(seasons) != 1:
+        raise ValueError(f"season_pg must contain exactly one season, got {seasons}")
+    season = seasons[0]
     pred_cols = keys + ["xp"] + (["position"] if "position" in predictions.columns else [])
-    pred = predictions.loc[predictions["gw"].isin(wanted), pred_cols].copy()
-    merged = pred.merge(season_pg[keys + ["total_points"]], on=keys, how="left")
+    pred = predictions.loc[
+        (predictions["season"] == season) & predictions["gw"].isin(wanted), pred_cols
+    ].copy()
+    actual = season_pg.loc[
+        season_pg["gw"].isin(wanted), keys + ["total_points"]
+    ].copy()
+
+    if pred.duplicated(keys).any():
+        sample = pred.loc[pred.duplicated(keys, keep=False), keys].head(5).to_dict("records")
+        raise ValueError(f"duplicate prediction rows for (season, gw, player_code): {sample}")
+    if actual.duplicated(keys).any():
+        sample = actual.loc[actual.duplicated(keys, keep=False), keys].head(5).to_dict("records")
+        raise ValueError(f"duplicate player_gw rows for (season, gw, player_code): {sample}")
+
+    merged = pred.merge(actual, on=keys, how="left", validate="one_to_one")
     merged["total_points"] = merged["total_points"].fillna(0.0)
     err = merged["xp"].astype(float) - merged["total_points"].astype(float)
 
-    def _stats(mask: pd.Series) -> dict[str, float | int]:
+    def _stats(mask: pd.Series) -> dict[str, float | int | None]:
         sub = err[mask]
         if not len(sub):
-            return {"rmse": float("nan"), "mae": float("nan"), "n": 0}
+            return {"rmse": None, "mae": None, "n": 0}
         return {
             "rmse": round(float((sub**2).mean() ** 0.5), 4),
             "mae": round(float(sub.abs().mean()), 4),
@@ -1035,29 +1061,231 @@ def compute_xp_metrics(
         }
 
     pts = merged["total_points"]
-    by_category = {
-        name: _stats((pts >= lo) & (pts <= hi))
+    category_masks = {
+        name: (pts >= lo) & (pts <= hi)
         for name, (lo, hi) in RETURN_CATEGORIES.items()
     }
-    by_position: dict[str, dict[str, float | int]] = {}
+    by_category = {
+        name: _stats(mask) for name, mask in category_masks.items()
+    }
+    by_position: dict[str, dict[str, float | int | None]] = {}
+    by_position_category: dict[str, dict[str, dict[str, float | int | None]]] = {}
     if "position" in merged.columns:
+        positions = sorted(str(p) for p in merged["position"].dropna().unique())
         by_position = {
-            str(pos): _stats(merged["position"] == pos)
-            for pos in sorted(merged["position"].dropna().unique())
+            pos: _stats(merged["position"].astype(str) == pos) for pos in positions
         }
-    rhos: list[float] = []
-    for _, grp in merged.groupby("gw"):
-        if len(grp) >= 3 and grp["xp"].nunique() > 1 and grp["total_points"].nunique() > 1:
-            rho = spearmanr(grp["xp"], grp["total_points"]).statistic
-            if pd.notna(rho):
-                rhos.append(float(rho))
+        by_position_category = {
+            pos: {
+                name: _stats((merged["position"].astype(str) == pos) & category_masks[name])
+                for name in RETURN_CATEGORIES
+            }
+            for pos in positions
+        }
+
+    rho_by_gw: dict[str, float | None] = {}
+    for gw in sorted(wanted):
+        group = merged.loc[merged["gw"] == gw]
+        rho: float | None = None
+        if (
+            len(group) >= 3
+            and group["xp"].nunique() > 1
+            and group["total_points"].nunique() > 1
+        ):
+            value = spearmanr(group["xp"], group["total_points"]).statistic
+            if pd.notna(value):
+                rho = round(float(value), 4)
+        rho_by_gw[str(gw)] = rho
+    rhos = [rho for rho in rho_by_gw.values() if rho is not None]
+
+    # Coverage is measured against realized player-GW rows. Predicted players with
+    # no realized row remain in the scoring join as 0-point outcomes; missing
+    # predictions for realized rows are visible, not silently excluded from the
+    # accuracy denominator without disclosure.
+    actual_keys = actual[keys]
+    matched = actual_keys.merge(pred[keys], on=keys, how="inner", validate="one_to_one")
+    missing_actual = actual_keys.merge(
+        pred[keys], on=keys, how="left", indicator=True, validate="one_to_one"
+    )
+    missing_actual = missing_actual[missing_actual["_merge"] == "left_only"]
+    extra_predictions = pred[keys].merge(
+        actual_keys, on=keys, how="left", indicator=True, validate="one_to_one"
+    )
+    extra_predictions = extra_predictions[extra_predictions["_merge"] == "left_only"]
+
+    coverage_by_gw: dict[str, dict[str, float | int | None]] = {}
+    for gw in sorted(wanted):
+        actual_count = int((actual["gw"] == gw).sum())
+        prediction_count = int((pred["gw"] == gw).sum())
+        matched_count = int((matched["gw"] == gw).sum())
+        coverage_by_gw[str(gw)] = {
+            "realized_rows": actual_count,
+            "prediction_rows": prediction_count,
+            "matched_rows": matched_count,
+            "missing_predictions": actual_count - matched_count,
+            "coverage_pct": round(100.0 * matched_count / actual_count, 2)
+            if actual_count
+            else None,
+        }
+    actual_count = len(actual)
+    matched_count = len(matched)
+
     return {
         "overall": _stats(pd.Series(True, index=err.index)),
         "by_category": by_category,
         "by_position": by_position,
+        "by_position_category": by_position_category,
         "spearman_within_gw": round(sum(rhos) / len(rhos), 4) if rhos else None,
+        "spearman_by_gw": rho_by_gw,
+        "spearman_gws_evaluated": len(rhos),
         "mean_xp": round(float(merged["xp"].mean()), 4) if len(merged) else None,
         "mean_points": round(float(pts.mean()), 4) if len(merged) else None,
+        "coverage": {
+            "realized_player_gw_rows": actual_count,
+            "matched_realized_rows": matched_count,
+            "missing_predictions": actual_count - matched_count,
+            "predictions_without_realized_row": len(extra_predictions),
+            "realized_row_coverage_pct": round(100.0 * matched_count / actual_count, 2)
+            if actual_count
+            else None,
+            "by_gw": coverage_by_gw,
+        },
+    }
+
+
+def compute_decision_quality_metrics(
+    policies: Mapping[str, PolicyLedger], gws: Sequence[int]
+) -> dict[str, Any]:
+    """Paired policy outcomes, baseline uplift and FPL decision-quality diagnostics.
+
+    Full-season human/team reference points are explicitly withheld for partial windows.
+    Gameweek wins are descriptive paired outcomes, not independent statistical trials;
+    the report deliberately avoids claiming significance from a short or correlated
+    sequence of GWs.
+    """
+    window_gws = [int(gw) for gw in gws]
+    wanted = set(window_gws)
+    full_season = window_gws == list(range(1, _LAST_GW + 1))
+    policy_rows: dict[str, dict[int, GwLedger]] = {}
+    policy_summary: dict[str, dict[str, Any]] = {}
+
+    for name, ledger in policies.items():
+        rows = [row for row in ledger.rows if row.gw in wanted]
+        row_map = {int(row.gw): row for row in rows}
+        if len(row_map) != len(rows):
+            raise ValueError(f"policy {name!r} contains duplicate GW ledger rows")
+        policy_rows[name] = row_map
+        n_gws = len(rows)
+        captain_rows = [row for row in rows if row.effective_captain is not None]
+        captain_successes = sum(bool(row.captain_success) for row in captain_rows)
+        chips: dict[str, int] = {}
+        for row in rows:
+            if row.chip:
+                chips[row.chip] = chips.get(row.chip, 0) + 1
+        policy_summary[name] = {
+            "gameweeks": n_gws,
+            "total_points": sum(row.points for row in rows),
+            "total_gross_points": sum(row.gross_points for row in rows),
+            "points_per_gw": round(sum(row.points for row in rows) / n_gws, 3)
+            if n_gws
+            else None,
+            "total_hit_points": sum(row.hit_points for row in rows),
+            "hits_per_gw": round(sum(row.hit_points for row in rows) / n_gws, 3)
+            if n_gws
+            else None,
+            "total_transfers": sum(row.n_transfers for row in rows),
+            "transfers_per_gw": round(sum(row.n_transfers for row in rows) / n_gws, 3)
+            if n_gws
+            else None,
+            "total_bench_points_left": sum(row.bench_points for row in rows),
+            "captain_successes": captain_successes,
+            "captain_attempts": len(captain_rows),
+            "captain_success_pct": round(100.0 * captain_successes / len(captain_rows), 2)
+            if captain_rows
+            else None,
+            "chips_played": chips,
+            "mean_expected_points": round(
+                sum(row.expected_points for row in rows) / n_gws, 3
+            )
+            if n_gws
+            else None,
+            "mean_solve_seconds": round(
+                sum(row.solve_seconds for row in rows) / n_gws, 3
+            )
+            if n_gws
+            else None,
+        }
+
+    comparisons: dict[str, dict[str, Any]] = {}
+    model_rows = policy_rows.get("model", {})
+    for baseline_name in ("last5", "set_and_forget"):
+        baseline_rows = policy_rows.get(baseline_name)
+        if baseline_rows is None:
+            continue
+        shared_gws = sorted(set(model_rows) & set(baseline_rows) & wanted)
+        deltas = [
+            model_rows[gw].points - baseline_rows[gw].points for gw in shared_gws
+        ]
+        gross_deltas = [
+            model_rows[gw].gross_points - baseline_rows[gw].gross_points
+            for gw in shared_gws
+        ]
+        wins = sum(delta > 0 for delta in deltas)
+        ties = sum(delta == 0 for delta in deltas)
+        losses = sum(delta < 0 for delta in deltas)
+        decisive = wins + losses
+        comparisons[f"model_vs_{baseline_name}"] = {
+            "baseline": baseline_name,
+            "shared_gameweeks": len(shared_gws),
+            "missing_model_gameweeks": len(wanted - set(model_rows)),
+            "missing_baseline_gameweeks": len(wanted - set(baseline_rows)),
+            "points_delta": sum(deltas),
+            "gross_points_delta": sum(gross_deltas),
+            "mean_points_delta_per_gw": round(sum(deltas) / len(deltas), 3)
+            if deltas
+            else None,
+            "median_points_delta_per_gw": round(float(pd.Series(deltas).median()), 3)
+            if deltas
+            else None,
+            "gws_won": wins,
+            "gws_tied": ties,
+            "gws_lost": losses,
+            "win_rate_pct": round(100.0 * wins / len(deltas), 2) if deltas else None,
+            "decisive_win_rate_pct": round(100.0 * wins / decisive, 2)
+            if decisive
+            else None,
+        }
+
+    reference_comparison: dict[str, Any] = {
+        "eligible": full_season and len(model_rows) == _LAST_GW,
+        "average_manager_points": AVERAGE_MANAGER_POINTS
+        if full_season and len(model_rows) == _LAST_GW
+        else None,
+        "top_10k_points": TOP_10K_POINTS
+        if full_season and len(model_rows) == _LAST_GW
+        else None,
+        "note": (
+            "Approximate full-season reference anchors; not season-specific."
+            if full_season and len(model_rows) == _LAST_GW
+            else "Not comparable: human/team anchors are full-season estimates and this "
+            "result does not contain all 38 gameweeks."
+        ),
+    }
+    return {
+        "window": {
+            "gameweeks": len(window_gws),
+            "from_gw": window_gws[0] if window_gws else None,
+            "through_gw": window_gws[-1] if window_gws else None,
+            "is_full_38_gw_season": full_season,
+        },
+        "policies": policy_summary,
+        "comparisons": comparisons,
+        "full_season_references": reference_comparison,
+        "interpretation_note": (
+            "Gameweek win rates are descriptive paired outcomes; gameweeks are "
+            "not independent trials. Short-window results are noisy and should not "
+            "be annualized."
+        ),
     }
 
 
@@ -1187,7 +1415,10 @@ def replay(
             "average_manager": AVERAGE_MANAGER_POINTS,
             "top_10k": TOP_10K_POINTS,
         },
-        metrics=compute_xp_metrics(predictions, season_pg, gws_list),
+        metrics={
+            **compute_xp_metrics(predictions, season_pg, gws_list),
+            "decision_quality": compute_decision_quality_metrics(policies, gws_list),
+        },
         leakage_warnings=list(leakage_warnings or []),
         artifact_train_window=artifact_train_window,
     )
@@ -1416,10 +1647,31 @@ def run(
             f"(gross {ledger.total_gross_points}, hits -{ledger.total_hit_points}, "
             f"transfers {ledger.total_transfers}, chips {chips})"
         )
+    quality = result.metrics.get("decision_quality", {})
+    window_quality = quality.get("window", {})
     console.print(
-        f"  references (full 38-GW seasons, §7.3): average manager ≈ "
-        f"{result.references['average_manager']}, top-10k ≈ {result.references['top_10k']}"
+        f"  decision window: {window_quality.get('gameweeks', len(result.gws))} GWs; "
+        f"model average {quality.get('policies', {}).get('model', {}).get('points_per_gw')} "
+        "net pts/GW"
     )
+    for comparison_name, comparison in quality.get("comparisons", {}).items():
+        console.print(
+            f"  {comparison_name}: {comparison.get('points_delta', 0):+d} pts; "
+            f"{comparison.get('gws_won', 0)}W-{comparison.get('gws_tied', 0)}T-"
+            f"{comparison.get('gws_lost', 0)}L; "
+            f"{comparison.get('mean_points_delta_per_gw')} pts/GW average"
+        )
+    references = quality.get("full_season_references", {})
+    if references.get("eligible"):
+        console.print(
+            f"  references (approximate full 38-GW anchors, §7.3): average manager ≈ "
+            f"{references['average_manager_points']}, top-10k ≈ {references['top_10k_points']}"
+        )
+    else:
+        console.print(
+            "  references: withheld — average-manager/top-10k anchors are full-season "
+            "estimates and are not comparable to this partial window"
+        )
     overall = result.metrics.get("overall", {})
     console.print(
         f"  xP accuracy: RMSE {overall.get('rmse')} MAE {overall.get('mae')} "

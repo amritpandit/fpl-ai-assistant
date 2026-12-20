@@ -492,3 +492,87 @@ def test_real_backtest_gws_30_32() -> None:
     # existing artifacts were trained on all seasons incl. 2025 -> loud leakage warning
     assert any("LEAKY" in w or "train" in w for w in result.leakage_warnings)
     assert result.metrics["overall"]["n"] > 1000
+
+
+
+def test_xp_metrics_report_prediction_coverage_and_position_category() -> None:
+    preds = make_predictions({1: {901: 0.0, 902: 2.0, 903: 4.0, 911: 8.0}})
+    preds["position"] = ["GKP", "GKP", "GKP", "DEF"]
+    pg = make_player_gw([1])
+    pg.loc[pg.player_code == 901, "total_points"] = 0
+    pg.loc[pg.player_code == 902, "total_points"] = 2
+    pg.loc[pg.player_code == 903, "total_points"] = 4
+    pg.loc[pg.player_code == 911, "total_points"] = 8
+
+    metrics = compute_xp_metrics(preds, pg, [1])
+
+    assert metrics["coverage"]["realized_player_gw_rows"] == 22
+    assert metrics["coverage"]["matched_realized_rows"] == 4
+    assert metrics["coverage"]["missing_predictions"] == 18
+    assert metrics["coverage"]["realized_row_coverage_pct"] == pytest.approx(18.18)
+    assert metrics["coverage"]["by_gw"]["1"]["prediction_rows"] == 4
+    assert metrics["by_position_category"]["GKP"]["zeros"]["n"] == 1
+    assert metrics["by_position_category"]["DEF"]["haulers"]["n"] == 1
+
+
+def test_xp_metrics_reject_duplicate_player_gameweek_rows() -> None:
+    preds = make_predictions({1: {901: 2.0}})
+    duplicated = pd.concat([preds, preds], ignore_index=True)
+    pg = make_player_gw([1])
+
+    with pytest.raises(ValueError, match="duplicate prediction rows"):
+        compute_xp_metrics(duplicated, pg, [1])
+
+
+def test_decision_quality_metrics_pair_model_against_baselines(
+    mini_result: BacktestResult,
+) -> None:
+    quality = mini_result.metrics["decision_quality"]
+
+    assert quality["window"] == {
+        "gameweeks": 3,
+        "from_gw": 1,
+        "through_gw": 3,
+        "is_full_38_gw_season": False,
+    }
+    assert set(quality["policies"]) == {"model", "last5", "set_and_forget"}
+    assert quality["comparisons"]["model_vs_last5"]["shared_gameweeks"] == 3
+    assert quality["comparisons"]["model_vs_set_and_forget"]["shared_gameweeks"] == 3
+    assert quality["comparisons"]["model_vs_last5"]["points_delta"] == (
+        mini_result.policies["model"].total_points
+        - mini_result.policies["last5"].total_points
+    )
+    assert quality["full_season_references"]["eligible"] is False
+    assert quality["full_season_references"]["average_manager_points"] is None
+
+
+def test_decision_quality_reference_anchors_require_all_38_gws() -> None:
+    from fplai.backtest import GwLedger, PolicyLedger
+
+    rows = [
+        GwLedger(
+            gw=gw,
+            points=60,
+            gross_points=60,
+            bench_points=0,
+            hit_points=0,
+            n_transfers=0,
+            bank=0,
+            squad_value=1000,
+            team_value=1000,
+            free_transfers=1,
+        )
+        for gw in range(1, 39)
+    ]
+    ledger = PolicyLedger(
+        name="model",
+        rows=rows,
+        total_points=60 * 38,
+        total_gross_points=60 * 38,
+    )
+
+    quality = compute_decision_quality_metrics({"model": ledger}, list(range(1, 39)))
+
+    assert quality["full_season_references"]["eligible"] is True
+    assert quality["full_season_references"]["average_manager_points"] == 2250
+    assert quality["full_season_references"]["top_10k_points"] == 2625
