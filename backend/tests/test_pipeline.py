@@ -257,7 +257,7 @@ def test_backfill_survives_optional_understat_and_clubelo_failures(
     assert ("odds", 2025) in calls
     assert "Understat 2025 unavailable" in output
     assert "ClubElo unavailable" in output
-    assert "backfill[/bold]: done" in output
+    assert "backfill: done" in output
 
 
 def test_refresh_pulls_force_only_in_season(monkeypatch: pytest.MonkeyPatch) -> None:
