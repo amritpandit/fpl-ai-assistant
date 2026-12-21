@@ -22,6 +22,7 @@ const LINKS = [
 /** Locked visitors see the open tool plus one honest way in. */
 const LOCKED_LINKS = [
   { href: "/rating", label: "AI RATING" },
+  { href: "/validation", label: "VALIDATION" },
   { href: "/unlock", label: "ENTER KEY", lock: true },
 ];
 
