@@ -1106,6 +1106,9 @@ def compute_xp_metrics(
         raise ValueError(f"duplicate player_gw rows for (season, gw, player_code): {sample}")
 
     merged = pred.merge(actual, on=keys, how="left", validate="one_to_one")
+    # Calibration bands use only matched realized rows. Predictions without an
+    # actual player-GW row remain visible in coverage, not silently scored as zero.
+    matched_for_calibration = merged.loc[merged["total_points"].notna()].copy()
     merged["total_points"] = merged["total_points"].fillna(0.0)
     err = merged["xp"].astype(float) - merged["total_points"].astype(float)
 
@@ -1140,6 +1143,32 @@ def compute_xp_metrics(
                 for name in RETURN_CATEGORIES
             }
             for pos in positions
+        }
+
+    xp_band_specs = (
+        ("<1", float("-inf"), 1.0),
+        ("1–2", 1.0, 2.0),
+        ("2–4", 2.0, 4.0),
+        ("4–6", 4.0, 6.0),
+        ("6–8", 6.0, 8.0),
+        ("8+", 8.0, float("inf")),
+    )
+    by_predicted_xp_band: dict[str, dict[str, float | int | None]] = {}
+    matched_xp = matched_for_calibration["xp"].astype(float)
+    matched_points = matched_for_calibration["total_points"].astype(float)
+    matched_error = matched_xp - matched_points
+    for label, lower, upper in xp_band_specs:
+        mask = (matched_xp >= lower) & (matched_xp < upper)
+        band_error = matched_error[mask]
+        band_xp = matched_xp[mask]
+        band_points = matched_points[mask]
+        by_predicted_xp_band[label] = {
+            "n": int(len(band_error)),
+            "mean_predicted_xp": round(float(band_xp.mean()), 4) if len(band_xp) else None,
+            "mean_realized_points": round(float(band_points.mean()), 4) if len(band_points) else None,
+            "bias": round(float(band_error.mean()), 4) if len(band_error) else None,
+            "mae": round(float(band_error.abs().mean()), 4) if len(band_error) else None,
+            "rmse": round(float((band_error**2).mean() ** 0.5), 4) if len(band_error) else None,
         }
 
     rho_by_gw: dict[str, float | None] = {}
@@ -1194,6 +1223,7 @@ def compute_xp_metrics(
         "by_category": by_category,
         "by_position": by_position,
         "by_position_category": by_position_category,
+        "by_predicted_xp_band": by_predicted_xp_band,
         "spearman_within_gw": round(sum(rhos) / len(rhos), 4) if rhos else None,
         "spearman_by_gw": rho_by_gw,
         "spearman_gws_evaluated": len(rhos),

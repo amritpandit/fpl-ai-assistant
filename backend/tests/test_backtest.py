@@ -427,6 +427,48 @@ class TestMiniReplay:
         assert metrics["spearman_within_gw"] is None or -1 <= metrics["spearman_within_gw"] <= 1
 
 
+def test_predicted_xp_bands_measure_calibration_on_matched_rows_only() -> None:
+    preds = pd.DataFrame(
+        {
+            "season": [SEASON] * 7,
+            "gw": [1] * 7,
+            "player_code": [1, 2, 3, 4, 5, 6, 7],
+            "xp": [0.5, 1.5, 2.5, 4.5, 6.5, 8.5, 8.0],
+        }
+    )
+    actual = pd.DataFrame(
+        {
+            "season": [SEASON] * 7,
+            "gw": [1] * 7,
+            # Code 7 has no realized row; code 8 has no prediction.
+            "player_code": [1, 2, 3, 4, 5, 6, 8],
+            "total_points": [0, 1, 4, 2, 5, 12, 3],
+        }
+    )
+
+    metrics = compute_xp_metrics(preds, actual, [1])
+    bands = metrics["by_predicted_xp_band"]
+
+    assert bands["<1"] == {
+        "n": 1,
+        "mean_predicted_xp": 0.5,
+        "mean_realized_points": 0.0,
+        "bias": 0.5,
+        "mae": 0.5,
+        "rmse": 0.5,
+    }
+    assert bands["1–2"]["bias"] == 0.5
+    assert bands["2–4"]["bias"] == -1.5
+    assert bands["4–6"]["bias"] == 2.5
+    assert bands["6–8"]["bias"] == 1.5
+    assert bands["8+"]["n"] == 1
+    assert bands["8+"]["bias"] == -3.5
+    # Only matched realized rows enter the six calibration bands.
+    assert sum(value["n"] for value in bands.values()) == 6
+    assert metrics["coverage"]["missing_predictions"] == 1
+    assert metrics["coverage"]["predictions_without_realized_row"] == 1
+
+
 def test_metrics_by_category_planted_values() -> None:
     preds = make_predictions({1: {901: 0.0, 902: 2.0, 903: 4.0, 911: 8.0}})
     pg = make_player_gw([1])

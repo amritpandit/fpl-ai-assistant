@@ -84,6 +84,14 @@ interface ValidationReport {
     spearman_within_gw: number | null;
     by_category: Record<string, ErrorMetrics>;
     by_position: Record<string, ErrorMetrics>;
+    by_predicted_xp_band?: Record<string, {
+      n: number;
+      mean_predicted_xp: number | null;
+      mean_realized_points: number | null;
+      bias: number | null;
+      mae: number | null;
+      rmse: number | null;
+    }>;
     decision_quality: {
       policies: Record<string, PolicyQuality>;
       comparisons: Record<string, Comparison>;
@@ -451,6 +459,44 @@ export default function ValidationPage() {
             </tbody>
           </table>
         </div>
+      </Card>
+
+      <Card>
+        <CardHead label="PREDICTED xP CALIBRATION" right="MATCHED REALIZED ROWS ONLY" />
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left">
+            <thead>
+              <tr className="border-b border-hairline-soft">
+                {["PREDICTED xP", "MODEL MEAN", "ACTUAL MEAN", "BIAS", "MAE", "ROWS"].map((label) => (
+                  <th key={label} className="px-3 py-2 font-mono text-[9px] font-normal tracking-[0.12em] text-ink-dim">{label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {report.metrics.by_predicted_xp_band
+                ? ["<1", "1–2", "2–4", "4–6", "6–8", "8+"].map((key) => {
+                    const band = report.metrics.by_predicted_xp_band?.[key];
+                    if (!band) return null;
+                    return (
+                      <tr key={key} className="border-b border-hairline-soft last:border-0">
+                        <td className="px-3 py-2 font-mono text-[11px] tnum">{key}</td>
+                        <td className="px-3 py-2 font-mono text-[11px] tnum">{number(band.mean_predicted_xp, 2)}</td>
+                        <td className="px-3 py-2 font-mono text-[11px] tnum">{number(band.mean_realized_points, 2)}</td>
+                        <td className={`px-3 py-2 font-mono text-[11px] tnum ${(band.bias ?? 0) > 0 ? "text-neg" : "text-pitch-bright"}`}>
+                          {signed(band.bias)}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[11px] tnum">{number(band.mae, 2)}</td>
+                        <td className="px-3 py-2 font-mono text-[11px] tnum">{number(band.n)}</td>
+                      </tr>
+                    );
+                  })
+                : <tr><td colSpan={6} className="px-4 py-4 text-[11px] text-ink-dim">This archived report predates predicted-xP calibration bands. New reports will include this breakdown.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <p className="px-4 pb-3 text-[10px] leading-relaxed text-ink-dim">
+          Positive bias means the model's average xP exceeded realized points in that predicted range; negative bias means it underpredicted. Unmatched forecast rows are excluded here and remain visible in prediction coverage.
+        </p>
       </Card>
 
       <div className="grid gap-5 lg:grid-cols-2">
