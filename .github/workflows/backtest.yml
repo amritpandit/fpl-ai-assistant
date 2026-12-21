@@ -133,7 +133,7 @@ jobs:
         run: |
           uv run fplai snapshot
           uv run fplai ingest
-          python - <<'PY'
+          uv run python - <<'PY'
           import os
           from pathlib import Path
           import pandas as pd
