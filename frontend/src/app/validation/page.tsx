@@ -495,7 +495,7 @@ export default function ValidationPage() {
           </table>
         </div>
         <p className="px-4 pb-3 text-[10px] leading-relaxed text-ink-dim">
-          Positive bias means the model's average xP exceeded realized points in that predicted range; negative bias means it underpredicted. Unmatched forecast rows are excluded here and remain visible in prediction coverage.
+          Positive bias means the model&apos;s average xP exceeded realized points in that predicted range; negative bias means it underpredicted. Unmatched forecast rows are excluded here and remain visible in prediction coverage.
         </p>
       </Card>
 
