@@ -1,4 +1,6 @@
 # 2026-27 forecast-only xP calibration holdout (completed GWs through GW15).
+# Backtest workflow refreshes the active-season snapshot + ingest before replay
+# so that its shared cache retains current live-season player_gw rows.
 # xP calibration is diagnostic only and is not applied to strategy or live forecasts.
 SEASON=2026
 GWS=1..15

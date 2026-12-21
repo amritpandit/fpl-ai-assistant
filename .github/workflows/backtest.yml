@@ -120,6 +120,40 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "Backtest request: season=$season GWs=$gws retrain_every=${retrain:-pretrained}"
 
+      # Backtest jobs also write the shared fpl-data cache. A previous historical
+      # backtest can restore an older cache without live-season rows, so always
+      # refresh the FPL snapshot and re-splice completed current-season GWs before
+      # running or saving the cache. ingest() self-heals frozen GWs whose rows were
+      # removed by a prior build and is otherwise a no-op for already-frozen GWs.
+      - name: Refresh live-season results and verify requested player-GWs
+        timeout-minutes: 35
+        env:
+          BACKTEST_SEASON: ${{ env.BACKTEST_SEASON }}
+          BACKTEST_GWS: ${{ env.BACKTEST_GWS }}
+        run: |
+          uv run fplai snapshot
+          uv run fplai ingest
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import pandas as pd
+
+          season = int(os.environ["BACKTEST_SEASON"])
+          first, last = (int(value) for value in os.environ["BACKTEST_GWS"].split(".."))
+          path = Path("data/processed/player_gw.parquet")
+          frame = pd.read_parquet(path, columns=["season", "gw"])
+          present = set(
+              int(gw) for gw in frame.loc[frame["season"] == season, "gw"].unique()
+          )
+          missing = sorted(set(range(first, last + 1)) - present)
+          if missing:
+              raise SystemExit(
+                  f"season {season} still has no player_gw rows for GWs {missing} "
+                  "after snapshot + ingest; refusing to score a partial/mislabelled holdout"
+              )
+          print(f"Verified season {season} player_gw rows for GWs {first}-{last}.")
+          PY
+
       - name: Run leakage-checked walk-forward backtest
         run: |
           args=(backtest --season "$BACKTEST_SEASON" --gws "$BACKTEST_GWS")
