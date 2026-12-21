@@ -31,6 +31,23 @@ https://amritpandit.github.io/fpl-ai-assistant/. December delivery adds:
   completed season reports with a season selector. Human/team reference anchors
   are shown only for 2025-26, the season those approximate 2,250 / 2,625 figures
   describe; other seasons withhold them until season-specific references exist.
+- **Two-season independent strategy evidence (2026-12-21)**: strict per-GW,
+  decision-time-causal replays completed for 2023-24 and 2025-26. In 2023-24
+  PITCHSIDE scored 2,184 vs 1,837 last-five (+347) and 1,977 set-and-forget
+  (+207); in 2025-26 it scored 2,053 vs 1,670 (+383) and 1,375 (+678).
+  PITCHSIDE beat both baselines in both full seasons. xP MAE was 0.8568 in
+  2023-24 and 0.8611 in 2025-26; realized-player coverage was 98.78% and 98.90%.
+  GW1 coverage was only about 72.6% in both seasons because pre-decision roster
+  reconstruction cannot include every debutant/new signing before a first
+  observed appearance. These are strategy comparisons, not a 70% prediction-hit
+  claim, and the two seasons' raw total points are not directly comparable.
+  **Upper-tail calibration is the next model priority**: among matched player-GW
+  rows, the 8+ xP band averaged 9.47 predicted vs 6.98 realized (n=65) in
+  2023-24 and 9.16 vs 6.40 (n=40) in 2025-26. The 6–8 band was also
+  overpredicted in both. Sample counts at the top end are small; any shrinkage
+  must be fitted using past-only data and retested on a later holdout.
+  2024-25 is not used as the second test because the Assistant Manager chip is
+  not modeled by the current MILP.
 - **Decision-time causal planning horizons**: each historical GW decision now
   rebuilds its full multi-GW feature window from one pre-deadline snapshot.
   Same-season match outcomes and future availability snapshots are masked from
