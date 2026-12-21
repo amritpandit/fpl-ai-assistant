@@ -1,6 +1,5 @@
-# Independent 2023-24 evaluation: standard WC/FH/BB/TC inventory.
-# 2024-25 is excluded from this second run because its Assistant Manager chip
-# is not supported by the current MILP policy engine.
-SEASON=2023
-GWS=1..38
+# 2026-27 forecast-only xP calibration holdout (completed GWs through GW15).
+# xP calibration is diagnostic only and is not applied to strategy or live forecasts.
+SEASON=2026
+GWS=1..15
 RETRAIN_EVERY=1
