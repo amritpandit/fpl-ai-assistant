@@ -140,7 +140,8 @@ jobs:
 
           season = int(os.environ["BACKTEST_SEASON"])
           first, last = (int(value) for value in os.environ["BACKTEST_GWS"].split(".."))
-          path = Path("data/processed/player_gw.parquet")
+          workspace = Path(os.environ["GITHUB_WORKSPACE"])
+          path = workspace / "data" / "processed" / "player_gw.parquet"
           frame = pd.read_parquet(path, columns=["season", "gw"])
           present = set(
               int(gw) for gw in frame.loc[frame["season"] == season, "gw"].unique()
