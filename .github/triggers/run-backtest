@@ -1,4 +1,4 @@
-# Refresh strict 2023-24 walk-forward report with predicted-xP calibration bands
-SEASON=2023
+# Refresh strict 2025-26 walk-forward report with predicted-xP calibration bands
+SEASON=2025
 GWS=1..38
 RETRAIN_EVERY=1
