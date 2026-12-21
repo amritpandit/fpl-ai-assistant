@@ -1,1 +1,1 @@
-One-time trigger: full-season 2025-26 backtest, GW1-38, strict per-GW retraining. Report-path fix: run again using cached trained folds.
+One-time trigger: full-season 2025-26 backtest, GW1-38, strict per-GW retraining. Report-path and workspace-root cache-guard fixes; reuse cached folds.

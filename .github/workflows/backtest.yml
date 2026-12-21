@@ -72,9 +72,10 @@ jobs:
       # trains isolated block artifacts under data/models/backtest/.
       - name: Ensure historical tables exist
         run: |
-          if [ ! -f data/processed/player_gw.parquet ] \
-             || [ ! -f data/processed/player_match.parquet ] \
-             || [ ! -f data/processed/fixtures.parquet ]; then
+          DATA_DIR="$GITHUB_WORKSPACE/data"
+          if [ ! -f "$DATA_DIR/processed/player_gw.parquet" ] \
+             || [ ! -f "$DATA_DIR/processed/player_match.parquet" ] \
+             || [ ! -f "$DATA_DIR/processed/fixtures.parquet" ]; then
             echo "Historical processed tables missing — backfill and build."
             uv run fplai backfill
             uv run fplai build
