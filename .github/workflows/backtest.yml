@@ -107,9 +107,17 @@ jobs:
           import json
           from pathlib import Path
 
+          def rank(path):
+              try:
+                  result = json.loads(path.read_text())
+                  window = len(result.get("gws", []))
+              except (OSError, ValueError, TypeError):
+                  window = 0
+              return window, path.stat().st_mtime
+
           candidates = sorted(
               Path("data/backtests").glob(f"{int(__import__('os').environ['BACKTEST_SEASON'])}-gw*/result.json"),
-              key=lambda p: p.stat().st_mtime,
+              key=rank,
               reverse=True,
           )
           if not candidates:
@@ -167,9 +175,17 @@ jobs:
           from pathlib import Path
 
           season = int(os.environ["BACKTEST_SEASON"])
+          def rank(path):
+              try:
+                  result = json.loads(path.read_text())
+                  window = len(result.get("gws", []))
+              except (OSError, ValueError, TypeError):
+                  window = 0
+              return window, path.stat().st_mtime
+
           candidates = sorted(
               Path("data/backtests").glob(f"{season}-gw*/result.json"),
-              key=lambda path: path.stat().st_mtime,
+              key=rank,
               reverse=True,
           )
           if not candidates:

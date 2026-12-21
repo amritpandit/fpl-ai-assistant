@@ -106,18 +106,27 @@ jobs:
             # snapshot artifact. Fall back to their full analyst report ZIP.
             if gh run download "$id" --dir raw-backtest-artifacts; then
               python - <<'PY'
+          import json
           import shutil
           from pathlib import Path
 
+          def rank(path: Path) -> tuple[int, float]:
+              try:
+                  payload = json.loads(path.read_text())
+                  window = len(payload.get("gws", []))
+              except (OSError, ValueError, TypeError):
+                  window = 0
+              return window, path.stat().st_mtime
+
           candidates = sorted(
               Path("raw-backtest-artifacts").rglob("result.json"),
-              key=lambda path: path.stat().st_mtime,
+              key=rank,
               reverse=True,
           )
           if candidates:
               target = Path("validation-report/validation.json")
               shutil.copy2(candidates[0], target)
-              print(f"Recovered validation data from {candidates[0]}")
+              print(f"Recovered validation data from {candidates[0]} ({rank(candidates[0])[0]} GWs)")
           PY
               if [ -f validation-report/validation.json ]; then
                 echo "validation result recovered from full backtest artifact $id"
