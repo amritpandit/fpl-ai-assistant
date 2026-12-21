@@ -1,0 +1,361 @@
+"use client";
+
+/** Evidence-led model validation: walk-forward strategy results and xP accuracy. */
+
+import { useEffect, useMemo, useState } from "react";
+import { DATA_BASE } from "@/lib/staticBundle";
+import { LineChart } from "@/components/charts";
+import {
+  Card,
+  CardHead,
+  EmptyState,
+  PageTitle,
+  Skeleton,
+  StatusBadge,
+} from "@/components/ui";
+
+interface LedgerRow {
+  gw: number;
+  points: number;
+  gross_points: number;
+  hit_points: number;
+  n_transfers: number;
+  chip: string | null;
+}
+
+interface PolicyLedger {
+  total_points: number;
+  total_gross_points: number;
+  total_hit_points: number;
+  total_transfers: number;
+  chips_played: string[];
+  rows: LedgerRow[];
+}
+
+interface PolicyQuality {
+  points_per_gw: number | null;
+  hits_per_gw: number | null;
+  transfers_per_gw: number | null;
+  total_bench_points_left: number;
+  captain_success_pct: number | null;
+  captain_successes: number;
+  captain_attempts: number;
+  mean_expected_points: number | null;
+  mean_solve_seconds: number | null;
+}
+
+interface Comparison {
+  points_delta: number;
+  gross_points_delta: number;
+  mean_points_delta_per_gw: number | null;
+  gws_won: number;
+  gws_tied: number;
+  gws_lost: number;
+  win_rate_pct: number | null;
+  decisive_win_rate_pct: number | null;
+}
+
+interface ValidationReport {
+  season: number;
+  gws: number[];
+  mode: string;
+  policies: Record<string, PolicyLedger>;
+  metrics: {
+    overall: { rmse: number | null; mae: number | null; n: number };
+    coverage: {
+      realized_row_coverage_pct: number;
+      matched_rows: number;
+      missing_prediction_rows: number;
+      extra_prediction_rows: number;
+    };
+    spearman_within_gw: number | null;
+    decision_quality: {
+      policies: Record<string, PolicyQuality>;
+      comparisons: Record<string, Comparison>;
+      full_season_references: {
+        eligible: boolean;
+        average_manager_points: number | null;
+        top_10k_points: number | null;
+        note: string;
+      };
+      interpretation_note: string;
+    };
+  };
+  leakage_warnings: string[];
+}
+
+const POLICY_LABELS: Record<string, string> = {
+  model: "PITCHSIDE",
+  last5: "LAST FIVE",
+  set_and_forget: "SET & FORGET",
+};
+
+const number = (value: number | null | undefined, digits = 0) =>
+  value === null || value === undefined || !Number.isFinite(value)
+    ? "—"
+    : value.toLocaleString(undefined, {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      });
+
+function signed(value: number | null | undefined) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toLocaleString()}`;
+}
+
+function cumulative(rows: LedgerRow[], gws: number[]) {
+  const byGw = new Map(rows.map((row) => [row.gw, row.points]));
+  let total = 0;
+  return gws.map((gw) => {
+    const points = byGw.get(gw);
+    if (points !== undefined) total += points;
+    return points === undefined ? null : total;
+  });
+}
+
+function MetricCard({
+  label,
+  value,
+  note,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+}) {
+  return (
+    <Card className="px-4 py-3">
+      <div className="microlabel">{label}</div>
+      <div className="display mt-2 text-[25px] tnum">{value}</div>
+      {note ? <div className="mt-1 text-[10px] leading-relaxed text-ink-dim">{note}</div> : null}
+    </Card>
+  );
+}
+
+export default function ValidationPage() {
+  const [report, setReport] = useState<ValidationReport | null>(null);
+  const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${DATA_BASE}/validation.json`, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error(`validation report ${response.status}`);
+        return response.json() as Promise<ValidationReport>;
+      })
+      .then((data) => {
+        if (active) setReport(data);
+      })
+      .catch(() => {
+        if (active) setError(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const chartSeries = useMemo(() => {
+    if (!report) return [];
+    return ["model", "last5", "set_and_forget"]
+      .filter((key) => report.policies[key]?.rows?.length)
+      .map((key) => ({
+        label: POLICY_LABELS[key] ?? key,
+        values: cumulative(report.policies[key].rows, report.gws),
+      }));
+  }, [report]);
+
+  if (loading) {
+    return (
+      <div className="space-y-5">
+        <PageTitle kicker="MODEL VALIDATION" title="EVIDENCE" />
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-28" />)}
+        </div>
+        <Skeleton className="h-72" />
+      </div>
+    );
+  }
+
+  if (error || !report) {
+    return (
+      <>
+        <PageTitle kicker="MODEL VALIDATION" title="EVIDENCE" />
+        <EmptyState
+          title="NO VALIDATION REPORT"
+          detail="The historical walk-forward report has not been published to this site yet. The live forecast desk is separate; this page will show measured results after a completed backtest artifact is published."
+        />
+      </>
+    );
+  }
+
+  const quality = report.metrics.decision_quality;
+  const model = report.policies.model;
+  const versusLast5 = quality.comparisons.model_vs_last5;
+  const references = quality.full_season_references;
+  const coverage = report.metrics.coverage;
+  const seasonLabel = `${report.season}–${String((report.season + 1) % 100).padStart(2, "0")}`;
+
+  return (
+    <div className="space-y-5">
+      <PageTitle
+        kicker={`SEASON ${seasonLabel} · GW${report.gws[0]}–${report.gws[report.gws.length - 1]}`}
+        title="MODEL VALIDATION"
+        right={<StatusBadge kind="good" label={report.mode.replaceAll("-", " ")} />}
+      />
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard
+          label="PITCHSIDE NET POINTS"
+          value={number(model?.total_points)}
+          note={`${number(model?.total_gross_points)} gross · ${number(model?.total_hit_points)} hit points`}
+        />
+        <MetricCard
+          label="VS LAST FIVE"
+          value={signed(versusLast5?.points_delta)}
+          note={`${number(versusLast5?.gws_won)}W · ${number(versusLast5?.gws_tied)}T · ${number(versusLast5?.gws_lost)}L`}
+        />
+        <MetricCard
+          label="xP MEAN ABSOLUTE ERROR"
+          value={number(report.metrics.overall.mae, 3)}
+          note={`RMSE ${number(report.metrics.overall.rmse, 3)} · ${number(report.metrics.overall.n)} player-GW rows`}
+        />
+        <MetricCard
+          label="PREDICTION COVERAGE"
+          value={`${number(coverage.realized_row_coverage_pct, 1)}%`}
+          note={`${number(coverage.matched_rows)} matched · ${number(coverage.missing_prediction_rows)} missing`}
+        />
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(18rem,1fr)]">
+        <Card>
+          <CardHead label="CUMULATIVE NET POINTS" right="REALIZED GW LEDGER" />
+          <div className="px-3 pb-3 pt-2">
+            {chartSeries.length ? (
+              <LineChart
+                series={chartSeries}
+                xLabels={report.gws.map((gw) => `GW${gw}`)}
+                unit=" pts"
+                vw={620}
+                vh={250}
+              />
+            ) : (
+              <p className="py-8 text-center text-[12px] text-ink-dim">GW ledger is unavailable.</p>
+            )}
+          </div>
+        </Card>
+
+        <Card>
+          <CardHead label="PAIRED STRATEGY COMPARISON" />
+          <div className="divide-y divide-hairline-soft px-4">
+            {(["last5", "set_and_forget"] as const).map((key) => {
+              const comparison = quality.comparisons[`model_vs_${key}`];
+              return (
+                <div key={key} className="py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="microlabel">{POLICY_LABELS[key]}</span>
+                    <span className={`font-mono text-[16px] tnum ${(comparison?.points_delta ?? 0) >= 0 ? "text-pitch-bright" : "text-neg"}`}>
+                      {signed(comparison?.points_delta)}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 text-[10px] text-ink-dim">
+                    <span>{number(comparison?.gws_won)} W · {number(comparison?.gws_tied)} T · {number(comparison?.gws_lost)} L</span>
+                    <span>{signed(comparison?.mean_points_delta_per_gw)} pts/GW</span>
+                  </div>
+                </div>
+              );
+            })}
+            <div className="py-3">
+              <div className="microlabel mb-2">xP RANKING QUALITY</div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-[11px] text-ink-dim">Mean within-GW Spearman</span>
+                <span className="font-mono text-[15px] tnum">{number(report.metrics.spearman_within_gw, 3)}</span>
+              </div>
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHead label="POLICY DIAGNOSTICS" right="SAME TRANSFER SOLVER · SAME CHIP POLICY" />
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[620px] text-left">
+            <thead>
+              <tr className="border-b border-hairline-soft">
+                {["POLICY", "NET PTS", "HITS", "TRANSFERS", "BENCH PTS LEFT", "CAPTAIN SUCCESS"].map((label) => (
+                  <th key={label} className="px-3 py-2 font-mono text-[9px] font-normal tracking-[0.12em] text-ink-dim">{label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {(["model", "last5", "set_and_forget"] as const).map((key) => {
+                const ledger = report.policies[key];
+                const metrics = quality.policies[key];
+                if (!ledger || !metrics) return null;
+                return (
+                  <tr key={key} className="border-b border-hairline-soft last:border-0">
+                    <td className="px-3 py-2.5 text-[11px] font-semibold">{POLICY_LABELS[key]}</td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">{number(ledger.total_points)}</td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">{number(ledger.total_hit_points)}</td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">{number(ledger.total_transfers)}</td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">{number(metrics.total_bench_points_left)}</td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">
+                      {metrics.captain_success_pct === null
+                        ? "—"
+                        : `${number(metrics.captain_success_pct, 1)}% (${metrics.captain_successes}/${metrics.captain_attempts})`}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
+          <CardHead label="FULL-SEASON REFERENCE ANCHORS" />
+          <div className="grid grid-cols-2 gap-3 px-4 py-4">
+            <div>
+              <div className="microlabel">AVERAGE MANAGER</div>
+              <div className="display mt-1 text-[21px] tnum">
+                {references.eligible ? number(references.average_manager_points) : "—"}
+              </div>
+            </div>
+            <div>
+              <div className="microlabel">TOP 10K APPROX.</div>
+              <div className="display mt-1 text-[21px] tnum">
+                {references.eligible ? number(references.top_10k_points) : "—"}
+              </div>
+            </div>
+            <p className="col-span-2 text-[10px] leading-relaxed text-ink-dim">
+              Approximate historical anchors, not season-specific official rankings. They are shown only for a complete 38-gameweek replay.
+            </p>
+          </div>
+        </Card>
+        <Card>
+          <CardHead label="PROVENANCE & CAVEATS" right="READ BEFORE INTERPRETING" />
+          <div className="space-y-2 px-4 py-3 text-[11px] leading-relaxed text-ink-dim">
+            <p>{quality.interpretation_note}</p>
+            {report.leakage_warnings.length ? (
+              <ul className="list-disc space-y-1 pl-4">
+                {report.leakage_warnings.map((warning, i) => <li key={i}>{warning}</li>)}
+              </ul>
+            ) : (
+              <StatusBadge kind="good" label="No recorded leakage warnings" />
+            )}
+          </div>
+        </Card>
+      </div>
+
+      <p className="text-[10px] leading-relaxed text-ink-dim">
+        This page reports a historical replay, not a guarantee of future points. The model and benchmark are evaluated against the same realized gameweeks; weekly wins are descriptive and are not independent statistical trials.
+      </p>
+    </div>
+  );
+}

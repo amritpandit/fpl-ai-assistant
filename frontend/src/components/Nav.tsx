@@ -12,6 +12,7 @@ const LINKS = [
   { href: "/", label: "DASHBOARD" },
   { href: "/players", label: "PLAYERS" },
   { href: "/research", label: "RESEARCH" },
+  { href: "/validation", label: "VALIDATION" },
   { href: "/fixtures", label: "FIXTURES" },
   { href: "/planner", label: "PLANNER" },
   { href: "/rating", label: "AI RATING" },

@@ -153,6 +153,33 @@ jobs:
           print(f"Wrote summary from {result_path}")
           PY
 
+      # Publish a compact copy of the validated result for the public PWA.
+      # This is separate from the full JSON/Parquet analyst artifact above.
+      - name: Prepare validation snapshot
+        if: success()
+        working-directory: ${{ github.workspace }}
+        env:
+          BACKTEST_SEASON: ${{ inputs.season || '2025' }}
+        run: |
+          python - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+
+          season = int(os.environ["BACKTEST_SEASON"])
+          candidates = sorted(
+              Path("data/backtests").glob(f"{season}-gw*/result.json"),
+              key=lambda path: path.stat().st_mtime,
+              reverse=True,
+          )
+          if not candidates:
+              raise SystemExit("No completed backtest result found for validation publish.")
+          target = Path("validation-report")
+          target.mkdir(parents=True, exist_ok=True)
+          shutil.copy2(candidates[0], target / "validation.json")
+          print(f"Prepared validation snapshot from {candidates[0]}")
+          PY
+
       # Keep the warmed data and block-specific retrained models for the next run.
       - name: Save historical data cache
         if: always()
@@ -171,4 +198,13 @@ jobs:
           name: pitchside-backtest-${{ inputs.season || '2025' }}-${{ github.run_number }}
           path: ${{ github.workspace }}/data/backtests/
           if-no-files-found: warn
+          retention-days: 90
+
+      - name: Upload validation snapshot for PITCHSIDE
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitchside-validation-${{ github.run_id }}
+          path: validation-report/validation.json
+          if-no-files-found: error
           retention-days: 90

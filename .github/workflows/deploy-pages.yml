@@ -3,6 +3,8 @@
 # Triggers:
 #   * workflow_run on a successful model-run (main): the daily/pre-deadline
 #     data refresh — the bundle comes from THAT run's `site-data` artifact.
+#   * workflow_run on a successful backtest (main): refreshes the PWA's
+#     /validation page with that run's point-in-time report artifact.
 #   * push to main: code deploys — the bundle is reused from the most recent
 #     successful model-run's artifact. This is the simplest reliable
 #     mechanism: no model data is needed on this runner, model-run publishes
@@ -16,7 +18,7 @@ name: deploy-pages
 
 on:
   workflow_run:
-    workflows: [model-run]
+    workflows: [model-run, backtest]
     types: [completed]
     branches: [main]
   push:
@@ -51,7 +53,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Fetch bundle from the triggering model-run
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.name == 'model-run'
         uses: actions/download-artifact@v4
         with:
           name: site-data
@@ -59,8 +61,8 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
 
-      - name: Fetch newest bundle (code push)
-        if: github.event_name == 'push'
+      - name: Fetch newest bundle (code push or backtest result)
+        if: github.event_name == 'push' || (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'backtest')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -80,6 +82,28 @@ jobs:
           echo "::error::successful model-runs exist but no site-data artifact could be downloaded — refusing to deploy a data-less site over a live one"
           exit 1
 
+      - name: Fetch latest validation snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TRIGGER_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'backtest' && github.event.workflow_run.id || '' }}
+        run: |
+          mkdir -p validation-report
+          if [ -n "$TRIGGER_RUN_ID" ]; then
+            ids="$TRIGGER_RUN_ID"
+          else
+            ids="$(gh run list --workflow backtest.yml --status success --branch main \
+                     --limit 10 --json databaseId --jq '.[].databaseId')"
+          fi
+          for id in $ids; do
+            rm -f validation-report/validation.json
+            if gh run download "$id" --name "pitchside-validation-$id" --dir validation-report; then
+              echo "validation snapshot reused from backtest $id"
+              exit 0
+            fi
+          done
+          echo "::warning::no published historical validation snapshot found; /validation will show its empty state"
+
       - name: Copy bundle into the site
         run: |
           mkdir -p frontend/public/data
@@ -88,6 +112,12 @@ jobs:
             echo "bundle generated_utc: $(jq -r .generated_utc frontend/public/data/meta.json)"
           else
             echo "::warning::no data bundle — the site will render its empty states"
+          fi
+          if [ -f validation-report/validation.json ]; then
+            cp validation-report/validation.json frontend/public/data/validation.json
+            echo "published historical validation report"
+          else
+            echo "::warning::no validation report snapshot was available"
           fi
 
       - name: Set up Pages
