@@ -239,6 +239,11 @@ export default function ValidationPage() {
   const references = quality.full_season_references;
   const coverage = report.metrics.coverage;
   const seasonLabel = `${report.season}–${String((report.season + 1) % 100).padStart(2, "0")}`;
+  const fullSeasonReports = reports.filter((candidate) => candidate.gws.length === 38);
+  const seasonsAboveLast5 = fullSeasonReports.filter(
+    (candidate) =>
+      (candidate.metrics.decision_quality.comparisons.model_vs_last5?.points_delta ?? 0) > 0,
+  ).length;
 
   return (
     <div className="space-y-5">
@@ -287,6 +292,62 @@ export default function ValidationPage() {
           note={`GW1 ${number(coverage.by_gw["1"]?.coverage_pct, 1)}% · ${number(coverage.matched_realized_rows)} matched · ${number(coverage.missing_predictions)} missing predictions · ${number(coverage.predictions_without_realized_row)} forecasts without a realized row`}
         />
       </div>
+
+      <Card>
+        <CardHead
+          label="CROSS-SEASON SCORECARD"
+          right={`${fullSeasonReports.length} FULL-SEASON EVALUATIONS`}
+        />
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] text-left">
+            <thead>
+              <tr className="border-b border-hairline-soft">
+                {["SEASON", "GWS", "PITCHSIDE", "LAST FIVE", "UPLIFT", "W-T-L", "xP MAE", "COVERAGE"].map((label) => (
+                  <th key={label} className="px-3 py-2 font-mono text-[9px] font-normal tracking-[0.12em] text-ink-dim">{label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {reports.map((candidate) => {
+                const comparison = candidate.metrics.decision_quality.comparisons.model_vs_last5;
+                const modelLedger = candidate.policies.model;
+                const baselineLedger = candidate.policies.last5;
+                const isSelected = candidate.season === report.season;
+                return (
+                  <tr key={candidate.season} className={`border-b border-hairline-soft last:border-0 ${isSelected ? "bg-raised/50" : ""}`}>
+                    <td className="px-3 py-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSeason(candidate.season)}
+                        className="font-mono text-[11px] text-ink underline-offset-2 hover:underline"
+                        aria-current={isSelected ? "true" : undefined}
+                      >
+                        {candidate.season}–{String((candidate.season + 1) % 100).padStart(2, "0")}
+                      </button>
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">{candidate.gws.length}/38</td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">{number(modelLedger?.total_points)}</td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">{number(baselineLedger?.total_points)}</td>
+                    <td className={`px-3 py-2.5 font-mono text-[11px] tnum ${(comparison?.points_delta ?? 0) >= 0 ? "text-pitch-bright" : "text-neg"}`}>
+                      {signed(comparison?.points_delta)}
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">
+                      {number(comparison?.gws_won)}-{number(comparison?.gws_tied)}-{number(comparison?.gws_lost)}
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">{number(candidate.metrics.overall.mae, 3)}</td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] tnum">{number(candidate.metrics.coverage.realized_row_coverage_pct, 1)}%</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="px-4 pb-3 text-[10px] leading-relaxed text-ink-dim">
+          {fullSeasonReports.length >= 2
+            ? `PITCHSIDE exceeded the last-five baseline in ${seasonsAboveLast5} of ${fullSeasonReports.length} completed full seasons. This is an across-season consistency check, not a guarantee of future performance.`
+            : `Only ${fullSeasonReports.length} complete season is currently available. The second independent season evaluation is still in progress.`}
+        </p>
+      </Card>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(18rem,1fr)]">
         <Card>
