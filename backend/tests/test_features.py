@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from fplai import pipeline
 from fplai.features import windows as fw
 
 UTC = "UTC"
@@ -223,6 +224,39 @@ def tables() -> dict[str, pd.DataFrame]:
 @pytest.fixture(scope="module")
 def frame(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return fw.build_feature_frame(tables, target="match")
+
+
+def test_training_cutoff_pruning_preserves_pre_cutoff_features(
+    tables: dict[str, pd.DataFrame],
+) -> None:
+    full = fw.build_feature_frame(tables, target="match")
+    pruned_tables = pipeline._feature_tables_before_cutoff(tables, 2025, 3)
+    pruned = fw.build_feature_frame(pruned_tables, target="match")
+
+    keys = ["season", "gw", "fpl_fixture_id", "player_code"]
+    expected = (
+        full.loc[pipeline._cutoff_mask(full, 2025, 3)]
+        .sort_values(keys, kind="stable")
+        .reset_index(drop=True)
+    )
+    actual = pruned.sort_values(keys, kind="stable").reset_index(drop=True)
+
+    assert actual[keys].equals(expected[keys])
+    assert actual.columns.tolist() == expected.columns.tolist()
+    for column in expected.columns:
+        if column in keys:
+            continue
+        if pd.api.types.is_numeric_dtype(expected[column]):
+            np.testing.assert_allclose(
+                actual[column].to_numpy(dtype=float),
+                expected[column].to_numpy(dtype=float),
+                rtol=0,
+                atol=1e-12,
+                equal_nan=True,
+                err_msg=f"cutoff pruning changed {column}",
+            )
+        else:
+            assert actual[column].equals(expected[column]), column
 
 
 def _row(df: pd.DataFrame, code: int, season: int, gw: int, fid: int | None = None) -> pd.Series:
