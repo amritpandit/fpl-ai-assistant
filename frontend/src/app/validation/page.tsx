@@ -44,6 +44,12 @@ interface PolicyQuality {
   mean_solve_seconds: number | null;
 }
 
+interface ErrorMetrics {
+  rmse: number | null;
+  mae: number | null;
+  n: number;
+}
+
 interface Comparison {
   points_delta: number;
   gross_points_delta: number;
@@ -76,6 +82,8 @@ interface ValidationReport {
       }>;
     };
     spearman_within_gw: number | null;
+    by_category: Record<string, ErrorMetrics>;
+    by_position: Record<string, ErrorMetrics>;
     decision_quality: {
       policies: Record<string, PolicyQuality>;
       comparisons: Record<string, Comparison>;
@@ -95,6 +103,20 @@ const POLICY_LABELS: Record<string, string> = {
   model: "PITCHSIDE",
   last5: "LAST FIVE",
   set_and_forget: "SET & FORGET",
+};
+
+const RETURN_LABELS: Record<string, string> = {
+  zeros: "ZEROS · 0 PTS",
+  blanks: "BLANKS · 1–2 PTS",
+  tickers: "TICKERS · 3–4 PTS",
+  haulers: "HAULERS · 5+ PTS",
+};
+
+const POSITION_LABELS: Record<string, string> = {
+  GKP: "GOALKEEPERS",
+  DEF: "DEFENDERS",
+  MID: "MIDFIELDERS",
+  FWD: "FORWARDS",
 };
 
 const number = (value: number | null | undefined, digits = 0) =>
@@ -369,6 +391,59 @@ export default function ValidationPage() {
           </table>
         </div>
       </Card>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
+          <CardHead label="xP ERROR BY REALIZED RETURN" right="LOWER IS BETTER" />
+          <div className="divide-y divide-hairline-soft px-4">
+            {["zeros", "blanks", "tickers", "haulers"].map((key) => {
+              const metric = report.metrics.by_category[key];
+              if (!metric) return null;
+              return (
+                <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 py-2.5">
+                  <div>
+                    <div className="microlabel">{RETURN_LABELS[key] ?? key}</div>
+                    <div className="mt-0.5 text-[10px] text-ink-dim">{number(metric.n)} player-GW rows</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="microlabel">MAE</div>
+                    <div className="font-mono text-[12px] tnum">{number(metric.mae, 3)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="microlabel">RMSE</div>
+                    <div className="font-mono text-[12px] tnum">{number(metric.rmse, 3)}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+        <Card>
+          <CardHead label="xP ERROR BY POSITION" right="LOWER IS BETTER" />
+          <div className="divide-y divide-hairline-soft px-4">
+            {["GKP", "DEF", "MID", "FWD"].map((key) => {
+              const metric = report.metrics.by_position[key];
+              if (!metric) return null;
+              return (
+                <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 py-2.5">
+                  <div>
+                    <div className="microlabel">{POSITION_LABELS[key] ?? key}</div>
+                    <div className="mt-0.5 text-[10px] text-ink-dim">{number(metric.n)} player-GW rows</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="microlabel">MAE</div>
+                    <div className="font-mono text-[12px] tnum">{number(metric.mae, 3)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="microlabel">RMSE</div>
+                    <div className="font-mono text-[12px] tnum">{number(metric.rmse, 3)}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
