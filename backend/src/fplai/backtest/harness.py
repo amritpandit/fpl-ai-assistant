@@ -1657,6 +1657,26 @@ _DECISION_ASOF_NOTE = (
 )
 
 
+def _augment_live_season_schedule(
+    tables: dict[str, pd.DataFrame],
+    season: int,
+    live_ctx: Any | None,
+) -> dict[str, pd.DataFrame]:
+    """Use the latest FPL snapshot schedule when replaying its live season.
+
+    Historical builds do not contain the in-progress season's fixture schedule.
+    The snapshot contributes only the current season's fixtures/team metadata;
+    player outcomes still come from the historical/ingested tables and are
+    masked by the point-in-time replay below.
+    """
+    if live_ctx is None or int(live_ctx.season) != int(season):
+        return tables
+
+    from fplai.data import live
+
+    return live.augment_tables(tables, live_ctx)
+
+
 def _asof_prediction_tables(
     tables: dict[str, pd.DataFrame],
     *,
@@ -1774,12 +1794,13 @@ def run_backtest(
     """
     from fplai import config
     from fplai.features.windows import build_feature_frame
-    from fplai.pipeline import _load_artifacts, load_processed_tables, run_train
+    from fplai.pipeline import _live_context, _load_artifacts, load_processed_tables, run_train
 
     if season not in rules.SEASONS:
         raise ValueError(f"season {season} outside supported range {rules.SEASONS}")
     params = policy_params if policy_params is not None else BacktestParams()
     tables = load_processed_tables()
+    tables = _augment_live_season_schedule(tables, season, _live_context())
     player_gw = tables["player_gw"]
     season_pg = player_gw[player_gw["season"] == season]
     if season_pg.empty:
