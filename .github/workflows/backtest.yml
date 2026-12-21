@@ -96,6 +96,7 @@ jobs:
 
       - name: Summarize backtest result
         if: always()
+        working-directory: ${{ github.workspace }}
         env:
           BACKTEST_SEASON: ${{ inputs.season || '2025' }}
         run: |
@@ -165,6 +166,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pitchside-backtest-${{ inputs.season || '2025' }}-${{ github.run_number }}
-          path: backend/data/backtests/
+          path: ${{ github.workspace }}/data/backtests/
           if-no-files-found: warn
           retention-days: 90
