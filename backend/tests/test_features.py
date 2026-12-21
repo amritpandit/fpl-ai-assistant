@@ -248,8 +248,8 @@ def test_training_cutoff_pruning_preserves_pre_cutoff_features(
             continue
         if pd.api.types.is_numeric_dtype(expected[column]):
             np.testing.assert_allclose(
-                actual[column].to_numpy(dtype=float),
-                expected[column].to_numpy(dtype=float),
+                actual[column].to_numpy(dtype=float, na_value=np.nan),
+                expected[column].to_numpy(dtype=float, na_value=np.nan),
                 rtol=0,
                 atol=1e-12,
                 equal_nan=True,
