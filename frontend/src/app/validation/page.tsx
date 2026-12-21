@@ -240,7 +240,7 @@ export default function ValidationPage() {
             </select>
             <StatusBadge kind="good" label={report.mode.replaceAll("-", " ")} />
           </div>
-        }/>
+        }
       />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
