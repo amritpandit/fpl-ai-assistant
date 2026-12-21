@@ -1015,6 +1015,51 @@ def last5_xp_frame(
     return out.reset_index(drop=True)
 
 
+def _last5_asof_window(
+    player_gw: pd.DataFrame,
+    season: int,
+    decision_gw: int,
+    model_window: pd.DataFrame,
+    *,
+    window: int = 5,
+) -> pd.DataFrame:
+    """Freeze last-5 xP at a decision deadline on the model's as-of player pool.
+
+    The same per-player average and blank rate are repeated across every GW in the
+    optimizer horizon. Neither outcomes from the decision GW nor later GWs can enter
+    the baseline; the model window contributes only the point-in-time player pool,
+    fixture availability and metadata.
+    """
+    out = model_window.copy()
+    if out.empty:
+        out["xp"] = pd.Series(dtype=float)
+        out["q0"] = pd.Series(dtype=float)
+        return out
+
+    history = player_gw[
+        (player_gw["season"] < season)
+        | ((player_gw["season"] == season) & (player_gw["gw"] < decision_gw))
+    ].copy()
+    if history.empty:
+        out["xp"] = 0.0
+        out["q0"] = 1.0
+        return out
+
+    recent = (
+        history.sort_values(["player_code", "season", "gw"], kind="stable")
+        .groupby("player_code", sort=False)
+        .tail(window)
+    )
+    recent = recent.assign(zero_min=(recent["minutes"] == 0).astype(float))
+    stats = recent.groupby("player_code", sort=False).agg(
+        xp=("total_points", "mean"),
+        q0=("zero_min", "mean"),
+    )
+    out["xp"] = out["player_code"].map(stats["xp"]).fillna(0.0).astype(float)
+    out["q0"] = out["player_code"].map(stats["q0"]).fillna(1.0).astype(float)
+    return out
+
+
 # --------------------------------------------------------------------------------------
 # xP-accuracy metrics (§7.3 metric 2)
 # --------------------------------------------------------------------------------------
@@ -1395,23 +1440,29 @@ def replay(
         fallback_price_provider=fallback_price_provider,
     )
     if params.run_baselines:
-        last5 = last5_xp_frame(
-            player_gw, season, list(range(gws_list[0], min(gws_list[-1] + params.horizon,
-                                                           _LAST_GW + 1))),
-            window=params.last5_window,
-        )
+        def _last5_window(t: int) -> pd.DataFrame:
+            return _last5_asof_window(
+                player_gw,
+                season,
+                t,
+                model_window(t),
+                window=params.last5_window,
+            )
+
         policies["last5"] = _replay_solver_policy(
             name="last5",
-            description="Last-5-average realized points as xP; same solver and chip "
-            "policy (§6 baseline).",
+            description=(
+                "Decision-time last-5 average as xP, frozen across the planning "
+                "horizon on the same as-of player pool; same solver and chip policy."
+            ),
             season=season,
             gws=gws_list,
-            window_of=_slice_window(last5),
+            window_of=_last5_window,
             realized=realized,
             params=params,
             solve_fn=solve_fn,
             fallback_prices=predictions,
-            fallback_price_provider=fallback_price_provider,
+            fallback_price_provider=_last5_window,
         )
         policies["set_and_forget"] = _replay_set_and_forget(
             season=season,

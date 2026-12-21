@@ -31,10 +31,12 @@ https://amritpandit.github.io/fpl-ai-assistant/. December delivery adds:
   rebuilds its full multi-GW feature window from one pre-deadline snapshot.
   Same-season match outcomes and future availability snapshots are masked from
   the decision GW onward; future player-fixture rows are synthesized from the
-  last observed pre-decision roster. This removes the prior future-GW feature
-  look-ahead in transfer planning. Remaining data limits: the final historic
-  fixture schedule is used (dated reschedule history is not archived), and
-  new signings/debutants without a prior appearance can be absent until observed.
+  last observed pre-decision roster. The last-five baseline now freezes its rolling
+  average at the same decision deadline and uses the same as-of player pool. This
+  removes the prior future-GW feature look-ahead from both strategy comparisons.
+  Remaining data limits: the final historic fixture schedule is used (dated
+  reschedule history is not archived), and new signings/debutants without a prior
+  appearance can be absent until observed.
 
 The chip alignment is a scenario-conditioned transfer solve, **not** a fully
 joint re-optimization of transfers and all chip decisions over the entire season.

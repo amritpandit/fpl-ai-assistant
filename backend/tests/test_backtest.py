@@ -31,6 +31,7 @@ from fplai.backtest import (
 from fplai.backtest.harness import (
     _apply_transfers,
     _asof_prediction_tables,
+    _last5_asof_window,
     _normalize_gws,
 )
 from fplai.optimizer.state import OwnedPlayer
@@ -277,6 +278,40 @@ def test_last5_frame_mean_and_no_same_gw_leak() -> None:
     # GW3: mean of GW1+GW2 (12 + 0) / 2; q0 = one blank of two
     assert row.loc[(3, 921), "xp"] == 6.0
     assert row.loc[(3, 921), "q0"] == 0.5
+
+
+def test_last5_asof_window_freezes_average_and_player_pool_at_decision() -> None:
+    history = pd.DataFrame(
+        [
+            {"season": 2024, "gw": 37, "player_code": 901, "total_points": 4, "minutes": 90},
+            {"season": 2024, "gw": 38, "player_code": 901, "total_points": 8, "minutes": 90},
+            {"season": 2025, "gw": 1, "player_code": 901, "total_points": 12, "minutes": 90},
+            {"season": 2025, "gw": 2, "player_code": 901, "total_points": 0, "minutes": 0},
+            # Must not affect the GW2 decision's forecast for GW2 or GW3.
+            {"season": 2025, "gw": 3, "player_code": 901, "total_points": 100, "minutes": 90},
+        ]
+    )
+    asof_pool = pd.DataFrame(
+        [
+            {"season": 2025, "gw": gw, "player_code": code, "price": 50,
+             "position": "MID", "team_code": 1, "xp": 20.0, "q0": 0.0}
+            for gw in (2, 3)
+            for code in (901, 902)
+        ]
+    )
+
+    frozen = _last5_asof_window(history, 2025, 2, asof_pool, window=5)
+    by_gw = frozen.set_index(["gw", "player_code"])
+
+    # (4 + 8 + 12) / 3, repeated across the horizon; GW2/GW3 actuals are excluded.
+    assert by_gw.loc[(2, 901), "xp"] == 8.0
+    assert by_gw.loc[(3, 901), "xp"] == 8.0
+    assert by_gw.loc[(2, 901), "q0"] == 0.0
+    assert by_gw.loc[(3, 901), "q0"] == 0.0
+    # Same point-in-time player pool: a player with no pre-decision history remains 0/1.
+    assert by_gw.loc[(2, 902), "xp"] == 0.0
+    assert by_gw.loc[(3, 902), "xp"] == 0.0
+    assert by_gw.loc[(2, 902), "q0"] == 1.0
 
 
 # --------------------------------------------------------------------------------------
