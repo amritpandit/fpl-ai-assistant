@@ -559,17 +559,17 @@ export default function ValidationPage() {
             <div>
               <div className="microlabel">AVERAGE MANAGER</div>
               <div className="display mt-1 text-[21px] tnum">
-                {references.eligible ? number(references.average_manager_points) : "—"}
+                {report.season === 2025 && references.eligible ? number(references.average_manager_points) : "—"}
               </div>
             </div>
             <div>
               <div className="microlabel">TOP 10K APPROX.</div>
               <div className="display mt-1 text-[21px] tnum">
-                {references.eligible ? number(references.top_10k_points) : "—"}
+                {report.season === 2025 && references.eligible ? number(references.top_10k_points) : "—"}
               </div>
             </div>
             <p className="col-span-2 text-[10px] leading-relaxed text-ink-dim">
-              Approximate historical anchors, not season-specific official rankings. {references.eligible ? `PITCHSIDE is ${number((references.average_manager_points ?? 0) - (model?.total_points ?? 0))} points below the average-manager anchor and ${number((references.top_10k_points ?? 0) - (model?.total_points ?? 0))} below the top-10k anchor.` : report.gws.length === 38 ? `No season-specific human/team reference points are configured for ${seasonLabel}.` : "Human/team anchors are withheld for partial evaluation windows."} Anchors are shown only for a complete 38-gameweek replay.
+              Approximate historical anchors, not season-specific official rankings. {report.season === 2025 && references.eligible ? `PITCHSIDE is ${number((references.average_manager_points ?? 0) - (model?.total_points ?? 0))} points below the average-manager anchor and ${number((references.top_10k_points ?? 0) - (model?.total_points ?? 0))} below the top-10k anchor.` : report.gws.length === 38 ? `No season-specific human/team reference points are configured for ${seasonLabel}.` : "Human/team anchors are withheld for partial evaluation windows."} Anchors are shown only for a complete 38-gameweek replay.
             </p>
           </div>
         </Card>

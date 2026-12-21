@@ -239,7 +239,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pitchside-backtest-${{ inputs.season || '2025' }}-${{ github.run_number }}
+          name: pitchside-backtest-${{ github.run_number }}
           path: ${{ github.workspace }}/data/backtests/
           if-no-files-found: warn
           retention-days: 90

@@ -1,4 +1,6 @@
-# Refresh strict 2025-26 walk-forward report with predicted-xP calibration bands
-SEASON=2025
+# Independent 2023-24 evaluation: standard WC/FH/BB/TC inventory.
+# 2024-25 is excluded from this second run because its Assistant Manager chip
+# is not supported by the current MILP policy engine.
+SEASON=2023
 GWS=1..38
 RETRAIN_EVERY=1
