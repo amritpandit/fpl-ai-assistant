@@ -88,7 +88,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TRIGGER_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'backtest' && github.event.workflow_run.id || '' }}
         run: |
-          mkdir -p validation-report
+          mkdir -p validation-report raw-backtest-artifacts
           if [ -n "$TRIGGER_RUN_ID" ]; then
             ids="$TRIGGER_RUN_ID"
           else
@@ -97,12 +97,35 @@ jobs:
           fi
           for id in $ids; do
             rm -f validation-report/validation.json
+            rm -rf raw-backtest-artifacts/*
             if gh run download "$id" --name "pitchside-validation-$id" --dir validation-report; then
               echo "validation snapshot reused from backtest $id"
               exit 0
             fi
+            # Older successful backtests may predate the dedicated validation
+            # snapshot artifact. Fall back to their full analyst report ZIP.
+            if gh run download "$id" --dir raw-backtest-artifacts; then
+              python - <<'PY'
+          import shutil
+          from pathlib import Path
+
+          candidates = sorted(
+              Path("raw-backtest-artifacts").rglob("result.json"),
+              key=lambda path: path.stat().st_mtime,
+              reverse=True,
+          )
+          if candidates:
+              target = Path("validation-report/validation.json")
+              shutil.copy2(candidates[0], target)
+              print(f"Recovered validation data from {candidates[0]}")
+          PY
+              if [ -f validation-report/validation.json ]; then
+                echo "validation result recovered from full backtest artifact $id"
+                exit 0
+              fi
+            fi
           done
-          echo "::warning::no published historical validation snapshot found; /validation will show its empty state"
+          echo "::warning::no published historical validation report found; /validation will show its empty state"
 
       - name: Copy bundle into the site
         run: |

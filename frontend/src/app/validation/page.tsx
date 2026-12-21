@@ -64,9 +64,16 @@ interface ValidationReport {
     overall: { rmse: number | null; mae: number | null; n: number };
     coverage: {
       realized_row_coverage_pct: number;
-      matched_rows: number;
-      missing_prediction_rows: number;
-      extra_prediction_rows: number;
+      matched_realized_rows: number;
+      missing_predictions: number;
+      predictions_without_realized_row: number;
+      by_gw: Record<string, {
+        realized_rows: number;
+        prediction_rows: number;
+        matched_rows: number;
+        missing_predictions: number;
+        coverage_pct: number;
+      }>;
     };
     spearman_within_gw: number | null;
     decision_quality: {
@@ -228,7 +235,7 @@ export default function ValidationPage() {
         <MetricCard
           label="PREDICTION COVERAGE"
           value={`${number(coverage.realized_row_coverage_pct, 1)}%`}
-          note={`${number(coverage.matched_rows)} matched · ${number(coverage.missing_prediction_rows)} missing`}
+          note={`GW1 ${number(coverage.by_gw["1"]?.coverage_pct, 1)}% · ${number(coverage.matched_realized_rows)} matched · ${number(coverage.missing_predictions)} missing predictions · ${number(coverage.predictions_without_realized_row)} forecasts without a realized row`}
         />
       </div>
 
@@ -280,6 +287,25 @@ export default function ValidationPage() {
           </div>
         </Card>
       </div>
+
+      <Card>
+        <CardHead label="PLAYER-POOL COVERAGE BY GAMEWEEK" right="REALIZED PLAYER-GW ROWS WITH A MATCHED FORECAST" />
+        <div className="px-3 pb-3 pt-2">
+          <LineChart
+            series={[{
+              label: "COVERAGE",
+              values: report.gws.map((gw) => coverage.by_gw[String(gw)]?.coverage_pct ?? null),
+            }]}
+            xLabels={report.gws.map((gw) => `GW${gw}`)}
+            unit="%"
+            vw={620}
+            vh={175}
+          />
+          <p className="px-2 text-[10px] leading-relaxed text-ink-dim">
+            GW1 has materially lower coverage because the historical roster reconstruction cannot include every new signing or debutant before their first recorded appearance. The first-week strategy result should therefore be interpreted with that roster limitation in mind.
+          </p>
+        </div>
+      </Card>
 
       <Card>
         <CardHead label="POLICY DIAGNOSTICS" right="SAME TRANSFER SOLVER · SAME CHIP POLICY" />
@@ -334,7 +360,7 @@ export default function ValidationPage() {
               </div>
             </div>
             <p className="col-span-2 text-[10px] leading-relaxed text-ink-dim">
-              Approximate historical anchors, not season-specific official rankings. They are shown only for a complete 38-gameweek replay.
+              Approximate historical anchors, not season-specific official rankings. {references.eligible ? `PITCHSIDE is ${number((references.average_manager_points ?? 0) - (model?.total_points ?? 0))} points below the average-manager anchor and ${number((references.top_10k_points ?? 0) - (model?.total_points ?? 0))} below the top-10k anchor.` : "Human/team anchors are withheld for partial windows."} Anchors are shown only for a complete 38-gameweek replay.
             </p>
           </div>
         </Card>
