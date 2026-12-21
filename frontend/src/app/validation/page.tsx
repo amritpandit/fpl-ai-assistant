@@ -92,6 +92,18 @@ interface ValidationReport {
       mae: number | null;
       rmse: number | null;
     }>;
+    xp_calibration_pilot?: {
+      source_season: number;
+      method: string;
+      applied_to_strategy: boolean;
+      matched_rows: number;
+      raw: { mae: number | null; rmse: number | null; mean_bias: number | null; spearman: number | null };
+      calibrated: { mae: number | null; rmse: number | null; mean_bias: number | null; spearman: number | null };
+      mae_improvement: number | null;
+      rmse_improvement: number | null;
+      calibration_knots: { mean_predicted_xp: number; mean_realized_points: number; source_rows: number }[];
+      note: string;
+    } | null;
     decision_quality: {
       policies: Record<string, PolicyQuality>;
       comparisons: Record<string, Comparison>;
@@ -498,6 +510,42 @@ export default function ValidationPage() {
           Positive bias means the model&apos;s average xP exceeded realized points in that predicted range; negative bias means it underpredicted. Unmatched forecast rows are excluded here and remain visible in prediction coverage.
         </p>
       </Card>
+
+      {report.metrics.xp_calibration_pilot ? (
+        <Card>
+          <CardHead
+            label="FROZEN xP CALIBRATION PILOT"
+            right={`SOURCE SEASON ${report.metrics.xp_calibration_pilot.source_season} · NOT APPLIED TO STRATEGY`}
+          />
+          <div className="grid gap-3 px-4 py-4 sm:grid-cols-4">
+            <div>
+              <div className="microlabel">RAW MAE</div>
+              <div className="display mt-1 text-[21px] tnum">{number(report.metrics.xp_calibration_pilot.raw.mae, 3)}</div>
+            </div>
+            <div>
+              <div className="microlabel">PILOT MAE</div>
+              <div className="display mt-1 text-[21px] tnum">{number(report.metrics.xp_calibration_pilot.calibrated.mae, 3)}</div>
+            </div>
+            <div>
+              <div className="microlabel">MAE IMPROVEMENT</div>
+              <div className={`display mt-1 text-[21px] tnum ${(report.metrics.xp_calibration_pilot.mae_improvement ?? 0) > 0 ? "text-pitch-bright" : "text-neg"}`}>
+                {signed(report.metrics.xp_calibration_pilot.mae_improvement)}
+              </div>
+            </div>
+            <div>
+              <div className="microlabel">MATCHED ROWS</div>
+              <div className="display mt-1 text-[21px] tnum">{number(report.metrics.xp_calibration_pilot.matched_rows)}</div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 border-t border-hairline-soft px-4 py-3 sm:grid-cols-4">
+            <div><div className="microlabel">RAW RMSE</div><div className="font-mono text-[12px] tnum">{number(report.metrics.xp_calibration_pilot.raw.rmse, 3)}</div></div>
+            <div><div className="microlabel">PILOT RMSE</div><div className="font-mono text-[12px] tnum">{number(report.metrics.xp_calibration_pilot.calibrated.rmse, 3)}</div></div>
+            <div><div className="microlabel">RAW SPEARMAN</div><div className="font-mono text-[12px] tnum">{number(report.metrics.xp_calibration_pilot.raw.spearman, 3)}</div></div>
+            <div><div className="microlabel">PILOT SPEARMAN</div><div className="font-mono text-[12px] tnum">{number(report.metrics.xp_calibration_pilot.calibrated.spearman, 3)}</div></div>
+          </div>
+          <p className="px-4 pb-3 text-[10px] leading-relaxed text-ink-dim">{report.metrics.xp_calibration_pilot.note} This is a forecast-only evaluation; squad selection, captaincy, transfers, hits and displayed live xP remain unchanged.</p>
+        </Card>
+      ) : null}
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>

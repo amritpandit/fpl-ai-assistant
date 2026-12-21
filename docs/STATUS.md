@@ -46,6 +46,10 @@ https://amritpandit.github.io/fpl-ai-assistant/. December delivery adds:
   2023-24 and 9.16 vs 6.40 (n=40) in 2025-26. The 6–8 band was also
   overpredicted in both. Sample counts at the top end are small; any shrinkage
   must be fitted using past-only data and retested on a later holdout.
+  A frozen piecewise-linear pilot based on the 2025-26 matched-row bands is
+  evaluated diagnostically on 2026-27 completed GWs only. The correction is
+  not fed to the optimizer, strategy replay, or live prediction bundle; it
+  must beat raw xP error on this later-season holdout before production use.
   2024-25 is not used as the second test because the Assistant Manager chip is
   not modeled by the current MILP.
 - **Decision-time causal planning horizons**: each historical GW decision now

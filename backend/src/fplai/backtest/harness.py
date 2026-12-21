@@ -144,6 +144,85 @@ RETURN_CATEGORIES: dict[str, tuple[int, int]] = {
 }
 
 
+# 2025-26 matched-row predicted-xP bands. Diagnostic calibration pilot for the
+# 2026-27 holdout only; never fed into the optimizer or live prediction bundle.
+_XP_CALIBRATION_SOURCE_SEASON = 2025
+_XP_CALIBRATION_X: tuple[float, ...] = (
+    0.1589, 1.4897, 2.8734, 4.6817, 6.8074, 9.1612,
+)
+_XP_CALIBRATION_Y: tuple[float, ...] = (
+    0.1777, 1.6346, 2.9752, 4.1451, 5.2849, 6.4000,
+)
+_XP_CALIBRATION_SOURCE_N: tuple[int, ...] = (17753, 3451, 6303, 1296, 172, 40)
+
+
+def _apply_xp_calibration(values: Sequence[float] | pd.Series) -> Any:
+    """Apply frozen 2025-26 piecewise-linear xP mapping (diagnostic only)."""
+    import numpy as np
+
+    raw = np.asarray(values, dtype="float64")
+    knots_x = np.asarray(_XP_CALIBRATION_X, dtype="float64")
+    knots_y = np.asarray(_XP_CALIBRATION_Y, dtype="float64")
+    calibrated = np.interp(raw, knots_x, knots_y)
+    left_slope = (knots_y[1] - knots_y[0]) / (knots_x[1] - knots_x[0])
+    right_slope = (knots_y[-1] - knots_y[-2]) / (knots_x[-1] - knots_x[-2])
+    left = raw < knots_x[0]
+    right = raw > knots_x[-1]
+    calibrated[left] = knots_y[0] + (raw[left] - knots_x[0]) * left_slope
+    calibrated[right] = knots_y[-1] + (raw[right] - knots_x[-1]) * right_slope
+    return np.maximum(calibrated, 0.0)
+
+
+def _xp_calibration_pilot(matched: pd.DataFrame) -> dict[str, Any]:
+    """Compare raw vs frozen 2025 calibration on a later matched-row holdout."""
+    import numpy as np
+    from scipy.stats import spearmanr
+
+    predicted = matched["xp"].to_numpy(dtype="float64")
+    actual = matched["total_points"].to_numpy(dtype="float64")
+    calibrated = _apply_xp_calibration(predicted)
+
+    def metrics(values: Any) -> dict[str, float | None]:
+        error = values - actual
+        correlation = None
+        if len(values) >= 3 and np.unique(values).size > 1 and np.unique(actual).size > 1:
+            rho = spearmanr(values, actual).statistic
+            correlation = round(float(rho), 4) if np.isfinite(rho) else None
+        return {
+            "mae": round(float(np.mean(np.abs(error))), 4) if len(error) else None,
+            "rmse": round(float(np.sqrt(np.mean(error**2))), 4) if len(error) else None,
+            "mean_bias": round(float(np.mean(error)), 4) if len(error) else None,
+            "spearman": correlation,
+        }
+
+    raw_metrics = metrics(predicted)
+    calibrated_metrics = metrics(calibrated)
+    raw_mae, calibrated_mae = raw_metrics["mae"], calibrated_metrics["mae"]
+    raw_rmse, calibrated_rmse = raw_metrics["rmse"], calibrated_metrics["rmse"]
+    return {
+        "source_season": _XP_CALIBRATION_SOURCE_SEASON,
+        "method": "piecewise-linear interpolation of matched-row predicted-xP band means",
+        "applied_to_strategy": False,
+        "matched_rows": int(len(matched)),
+        "raw": raw_metrics,
+        "calibrated": calibrated_metrics,
+        "mae_improvement": round(float(raw_mae - calibrated_mae), 4)
+        if raw_mae is not None and calibrated_mae is not None else None,
+        "rmse_improvement": round(float(raw_rmse - calibrated_rmse), 4)
+        if raw_rmse is not None and calibrated_rmse is not None else None,
+        "calibration_knots": [
+            {"mean_predicted_xp": x, "mean_realized_points": y, "source_rows": n}
+            for x, y, n in zip(_XP_CALIBRATION_X, _XP_CALIBRATION_Y,
+                               _XP_CALIBRATION_SOURCE_N, strict=True)
+        ],
+        "note": (
+            "Diagnostic only: fitted from 2025-26 matched player-GW bands and evaluated "
+            "on a later season. Corrected xP values are not used by the optimizer, "
+            "strategy replay, or live predictions."
+        ),
+    }
+
+
 # --------------------------------------------------------------------------------------
 # Parameters and result models
 # --------------------------------------------------------------------------------------
@@ -1224,6 +1303,11 @@ def compute_xp_metrics(
         "by_position": by_position,
         "by_position_category": by_position_category,
         "by_predicted_xp_band": by_predicted_xp_band,
+        "xp_calibration_pilot": (
+            _xp_calibration_pilot(matched_for_calibration)
+            if season == 2026 and len(matched_for_calibration)
+            else None
+        ),
         "spearman_within_gw": round(sum(rhos) / len(rhos), 4) if rhos else None,
         "spearman_by_gw": rho_by_gw,
         "spearman_gws_evaluated": len(rhos),

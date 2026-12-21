@@ -31,6 +31,7 @@ from fplai.backtest import (
 from fplai.backtest.harness import (
     _apply_transfers,
     _asof_prediction_tables,
+    _apply_xp_calibration,
     _last5_asof_window,
     _normalize_gws,
 )
@@ -467,6 +468,47 @@ def test_predicted_xp_bands_measure_calibration_on_matched_rows_only() -> None:
     assert sum(value["n"] for value in bands.values()) == 6
     assert metrics["coverage"]["missing_predictions"] == 1
     assert metrics["coverage"]["predictions_without_realized_row"] == 1
+
+
+def test_frozen_xp_calibration_is_monotone_and_clips_negative_values() -> None:
+    values = [-1.0, 0.1589, 1.4897, 2.8734, 4.6817, 6.8074, 9.1612, 12.0]
+    calibrated = _apply_xp_calibration(values)
+
+    assert calibrated[0] == 0.0
+    assert calibrated[1:7].tolist() == pytest.approx(
+        [0.1777, 1.6346, 2.9752, 4.1451, 5.2849, 6.4]
+    )
+    assert all(a <= b for a, b in zip(calibrated, calibrated[1:]))
+
+
+def test_xp_calibration_pilot_is_diagnostic_for_2026_holdout_only() -> None:
+    predictions = pd.DataFrame({
+        "season": [2026] * 6, "gw": [1] * 6, "player_code": [1, 2, 3, 4, 5, 6],
+        "xp": [0.1589, 1.4897, 2.8734, 4.6817, 6.8074, 9.1612],
+    })
+    actual = pd.DataFrame({
+        "season": [2026] * 6, "gw": [1] * 6, "player_code": [1, 2, 3, 4, 5, 6],
+        "total_points": [0.1777, 1.6346, 2.9752, 4.1451, 5.2849, 6.4],
+    })
+
+    pilot = compute_xp_metrics(predictions, actual, [1])["xp_calibration_pilot"]
+    assert pilot is not None
+    assert pilot["source_season"] == 2025
+    assert pilot["applied_to_strategy"] is False
+    assert pilot["matched_rows"] == 6
+    assert pilot["raw"]["mae"] > 0.0
+    assert pilot["calibrated"]["mae"] == pytest.approx(0.0, abs=1e-4)
+    assert pilot["mae_improvement"] > 0.0
+
+
+def test_xp_calibration_pilot_is_not_applied_to_2025_source_season() -> None:
+    predictions = pd.DataFrame({
+        "season": [SEASON], "gw": [1], "player_code": [901], "xp": [1.0]
+    })
+    actual = pd.DataFrame({
+        "season": [SEASON], "gw": [1], "player_code": [901], "total_points": [1]
+    })
+    assert compute_xp_metrics(predictions, actual, [1])["xp_calibration_pilot"] is None
 
 
 def test_metrics_by_category_planted_values() -> None:
