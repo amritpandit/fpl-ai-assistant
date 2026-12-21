@@ -30,6 +30,7 @@ from fplai.backtest import (
 )
 from fplai.backtest.harness import (
     _apply_transfers,
+    _augment_live_season_schedule,
     _asof_prediction_tables,
     _apply_xp_calibration,
     _last5_asof_window,
@@ -666,6 +667,39 @@ def test_asof_prediction_tables_mask_future_outcomes_and_availability(
     assert pd.isna(fx.loc[2, "home_goals"]) and pd.isna(fx.loc[3, "away_goals"])
     assert set(snapshot["availability"]["gw"]) == {1, 2}
     assert set(snapshot["teams"]["season"]) == {2025}
+
+
+def test_live_season_schedule_is_used_only_for_matching_backtest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fplai.data import live
+
+    tables = {"fixtures": pd.DataFrame({"season": [2025], "gw": [38]})}
+    live_ctx = type("LiveContext", (), {"season": 2026})()
+    calls: list[object] = []
+
+    def fake_augment(
+        original: dict[str, pd.DataFrame], context: object
+    ) -> dict[str, pd.DataFrame]:
+        calls.append(context)
+        return {
+            **original,
+            "fixtures": pd.concat(
+                [
+                    original["fixtures"],
+                    pd.DataFrame({"season": [2026], "gw": [1]}),
+                ],
+                ignore_index=True,
+            ),
+        }
+
+    monkeypatch.setattr(live, "augment_tables", fake_augment)
+
+    current = _augment_live_season_schedule(tables, 2026, live_ctx)
+    assert set(current["fixtures"]["season"]) == {2025, 2026}
+    assert _augment_live_season_schedule(tables, 2025, live_ctx) is tables
+    assert _augment_live_season_schedule(tables, 2026, None) is tables
+    assert calls == [live_ctx]
 
 
 # --------------------------------------------------------------------------------------
