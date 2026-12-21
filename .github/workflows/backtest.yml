@@ -29,7 +29,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: backtest-${{ github.ref }}-${{ github.run_id }}
+  # One historical evaluation per branch. New triggers wait instead of
+  # running duplicate full-season jobs against the same cache and runners.
+  group: backtest-${{ github.ref }}
   cancel-in-progress: false
 
 env:
