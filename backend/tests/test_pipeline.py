@@ -446,6 +446,59 @@ def test_cutoff_mask_strictly_before() -> None:
     assert pipeline._cutoff_mask(df, 2025, 30).tolist() == [True, True, False, False]
 
 
+def test_feature_tables_before_cutoff_prune_future_rows_without_changing_rosters() -> None:
+    tables = {
+        "player_match": pd.DataFrame(
+            {
+                "season": [2024, 2025, 2025, 2025, 2026],
+                "gw": [38, 28, 29, 30, 1],
+                "player_code": [1, 1, 1, 1, 1],
+            }
+        ),
+        "fixtures": pd.DataFrame(
+            {
+                "season": [2024, 2025, 2025, 2025, 2026],
+                "gw": [38, 28, 29, 30, 1],
+                "fpl_fixture_id": [1, 2, 3, 4, 5],
+            }
+        ),
+        "availability": pd.DataFrame(
+            {
+                "season": [2024, 2025, 2025, 2025, 2026],
+                "gw": [38, 28, 29, 30, 1],
+                "player_code": [1, 1, 1, 1, 1],
+            }
+        ),
+        "teams": pd.DataFrame(
+            {
+                "season": [2024, 2025, 2026],
+                "team_code": [10, 10, 10],
+            }
+        ),
+    }
+
+    asof = pipeline._feature_tables_before_cutoff(tables, 2025, 30)
+    assert list(zip(asof["player_match"]["season"], asof["player_match"]["gw"])) == [
+        (2024, 38),
+        (2025, 28),
+        (2025, 29),
+    ]
+    assert list(asof["fixtures"]["fpl_fixture_id"]) == [1, 2, 3]
+    assert list(asof["availability"]["gw"]) == [38, 28, 29]
+    # Current-season team membership is season-level pre-deadline information.
+    assert list(asof["teams"]["season"]) == [2024, 2025]
+
+    before_season = pipeline._feature_tables_before_cutoff(tables, 2025, None)
+    assert list(before_season["player_match"]["season"]) == [2024]
+    assert list(before_season["fixtures"]["season"]) == [2024]
+    assert list(before_season["teams"]["season"]) == [2024]
+
+    # Pruning returns copied frames and never mutates the canonical processed tables.
+    assert len(tables["player_match"]) == 5
+    assert len(asof["player_match"]) == 3
+    assert pipeline._feature_tables_before_cutoff(tables, None, None) is tables
+
+
 def test_team_train_end_is_first_excluded_kickoff() -> None:
     fx = pd.DataFrame(
         {

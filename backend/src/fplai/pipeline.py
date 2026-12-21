@@ -495,6 +495,55 @@ def _cutoff_mask(
     )
 
 
+
+
+
+def _feature_tables_before_cutoff(
+    tables: dict[str, pd.DataFrame],
+    before_season: int | None,
+    before_gw: int | None,
+) -> dict[str, pd.DataFrame]:
+    """Trim feature-building inputs to the training information cutoff.
+
+    Player and fixture feature histories are backward-looking: rows at or after the
+    cutoff cannot change any earlier row's rolling form, team form, rest, or congestion
+    features. Removing them before feature construction avoids rebuilding future
+    seasons and gameweeks that are discarded immediately afterwards.
+    """
+    if before_season is None:
+        return tables
+
+    out = dict(tables)
+    for name in ("player_match", "fixtures"):
+        frame = out.get(name)
+        if frame is not None and {"season", "gw"} <= set(frame.columns):
+            out[name] = frame.loc[
+                _cutoff_mask(frame, before_season, before_gw)
+            ].copy()
+
+    availability = out.get("availability")
+    if (
+        availability is not None
+        and {"season", "gw"} <= set(availability.columns)
+    ):
+        out["availability"] = availability.loc[
+            _cutoff_mask(availability, before_season, before_gw)
+        ].copy()
+
+    teams = out.get("teams")
+    if teams is not None and "season" in teams.columns:
+        # Team membership is season-level information, known by the first deadline.
+        # A whole-season cutoff excludes the target season; an in-season cutoff keeps
+        # its season roster while excluding all future match outcomes separately.
+        season_mask = (
+            teams["season"] < before_season
+            if before_gw is None
+            else teams["season"] <= before_season
+        )
+        out["teams"] = teams.loc[season_mask].copy()
+    return out
+
+
 def _team_train_end(
     fixtures: pd.DataFrame, before_season: int | None, before_gw: int | None
 ) -> pd.Timestamp | None:
@@ -561,7 +610,8 @@ def run_train(
     timings: dict[str, float] = {}
 
     t0 = time.perf_counter()
-    features = build_feature_frame(tables, target="match")
+    feature_tables = _feature_tables_before_cutoff(tables, before_season, before_gw)
+    features = build_feature_frame(feature_tables, target="match")
     timings["features"] = round(time.perf_counter() - t0, 2)
     train_rows = features[_cutoff_mask(features, before_season, before_gw)]
     pm_train = tables["player_match"][
