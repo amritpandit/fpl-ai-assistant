@@ -483,15 +483,15 @@ def test_feature_tables_before_cutoff_prune_future_rows_without_changing_rosters
         (2025, 28),
         (2025, 29),
     ]
-    assert list(asof["fixtures"]["fpl_fixture_id"]) == [1, 2, 3]
+    # Preserve the full fixture schedule and season-level teams for context features.
+    assert asof["fixtures"] is tables["fixtures"]
+    assert asof["teams"] is tables["teams"]
     assert list(asof["availability"]["gw"]) == [38, 28, 29]
-    # Current-season team membership is season-level pre-deadline information.
-    assert list(asof["teams"]["season"]) == [2024, 2025]
 
     before_season = pipeline._feature_tables_before_cutoff(tables, 2025, None)
     assert list(before_season["player_match"]["season"]) == [2024]
-    assert list(before_season["fixtures"]["season"]) == [2024]
-    assert list(before_season["teams"]["season"]) == [2024]
+    assert before_season["fixtures"] is tables["fixtures"]
+    assert before_season["teams"] is tables["teams"]
 
     # Pruning returns copied frames and never mutates the canonical processed tables.
     assert len(tables["player_match"]) == 5

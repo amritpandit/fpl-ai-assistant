@@ -503,23 +503,22 @@ def _feature_tables_before_cutoff(
     before_season: int | None,
     before_gw: int | None,
 ) -> dict[str, pd.DataFrame]:
-    """Trim feature-building inputs to the training information cutoff.
+    """Trim played-match and archived availability inputs to the training cutoff.
 
-    Player and fixture feature histories are backward-looking: rows at or after the
-    cutoff cannot change any earlier row's rolling form, team form, rest, or congestion
-    features. Removing them before feature construction avoids rebuilding future
-    seasons and gameweeks that are discarded immediately afterwards.
+    Feature construction is backward-looking, so future player-match observations
+    cannot change earlier player or team-form rows. Keep the complete fixture schedule
+    and season-level team table: they supply kickoff/rest/congestion and promotion
+    context, and their existing backward-only feature logic remains unchanged.
     """
     if before_season is None:
         return tables
 
     out = dict(tables)
-    for name in ("player_match", "fixtures"):
-        frame = out.get(name)
-        if frame is not None and {"season", "gw"} <= set(frame.columns):
-            out[name] = frame.loc[
-                _cutoff_mask(frame, before_season, before_gw)
-            ].copy()
+    player_match = out.get("player_match")
+    if player_match is not None and {"season", "gw"} <= set(player_match.columns):
+        out["player_match"] = player_match.loc[
+            _cutoff_mask(player_match, before_season, before_gw)
+        ].copy()
 
     availability = out.get("availability")
     if (
@@ -529,18 +528,6 @@ def _feature_tables_before_cutoff(
         out["availability"] = availability.loc[
             _cutoff_mask(availability, before_season, before_gw)
         ].copy()
-
-    teams = out.get("teams")
-    if teams is not None and "season" in teams.columns:
-        # Team membership is season-level information, known by the first deadline.
-        # A whole-season cutoff excludes the target season; an in-season cutoff keeps
-        # its season roster while excluding all future match outcomes separately.
-        season_mask = (
-            teams["season"] < before_season
-            if before_gw is None
-            else teams["season"] <= before_season
-        )
-        out["teams"] = teams.loc[season_mask].copy()
     return out
 
 
