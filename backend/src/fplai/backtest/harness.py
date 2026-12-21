@@ -1213,7 +1213,10 @@ def compute_xp_metrics(
 
 
 def compute_decision_quality_metrics(
-    policies: Mapping[str, PolicyLedger], gws: Sequence[int]
+    policies: Mapping[str, PolicyLedger],
+    gws: Sequence[int],
+    *,
+    season: int | None = None,
 ) -> dict[str, Any]:
     """Paired policy outcomes, baseline uplift and FPL decision-quality diagnostics.
 
@@ -1315,19 +1318,23 @@ def compute_decision_quality_metrics(
             else None,
         }
 
+    has_reference_season = season is None or season == 2025
+    references_eligible = (
+        full_season and len(model_rows) == _LAST_GW and has_reference_season
+    )
     reference_comparison: dict[str, Any] = {
-        "eligible": full_season and len(model_rows) == _LAST_GW,
-        "average_manager_points": AVERAGE_MANAGER_POINTS
-        if full_season and len(model_rows) == _LAST_GW
-        else None,
-        "top_10k_points": TOP_10K_POINTS
-        if full_season and len(model_rows) == _LAST_GW
-        else None,
+        "eligible": references_eligible,
+        "average_manager_points": AVERAGE_MANAGER_POINTS if references_eligible else None,
+        "top_10k_points": TOP_10K_POINTS if references_eligible else None,
         "note": (
-            "Approximate full-season reference anchors; not season-specific."
-            if full_season and len(model_rows) == _LAST_GW
-            else "Not comparable: human/team anchors are full-season estimates and this "
-            "result does not contain all 38 gameweeks."
+            "Approximate 2025-26 full-season reference anchors; not official season-specific rankings."
+            if references_eligible
+            else (
+                f"No season-specific human/team reference anchors are configured for {season}."
+                if full_season and len(model_rows) == _LAST_GW and season is not None
+                else "Not comparable: human/team anchors are full-season estimates and this "
+                "result does not contain all 38 gameweeks."
+            )
         ),
     }
     return {
@@ -1487,7 +1494,9 @@ def replay(
         },
         metrics={
             **compute_xp_metrics(predictions, season_pg, gws_list),
-            "decision_quality": compute_decision_quality_metrics(policies, gws_list),
+            "decision_quality": compute_decision_quality_metrics(
+                policies, gws_list, season=season
+            ),
         },
         leakage_warnings=list(leakage_warnings or []),
         artifact_train_window=artifact_train_window,

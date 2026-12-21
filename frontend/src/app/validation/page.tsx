@@ -139,22 +139,27 @@ function MetricCard({
 }
 
 export default function ValidationPage() {
-  const [report, setReport] = useState<ValidationReport | null>(null);
+  const [reports, setReports] = useState<ValidationReport[]>([]);
+  const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
-    fetch(`${DATA_BASE}/validation.json`, {
+    fetch(`${DATA_BASE}/validation-index.json`, {
       headers: { Accept: "application/json" },
       cache: "no-store",
     })
       .then((response) => {
-        if (!response.ok) throw new Error(`validation report ${response.status}`);
-        return response.json() as Promise<ValidationReport>;
+        if (!response.ok) throw new Error(`validation index ${response.status}`);
+        return response.json() as Promise<{ reports?: ValidationReport[] }>;
       })
       .then((data) => {
-        if (active) setReport(data);
+        const ordered = [...(data.reports ?? [])].sort((a, b) => b.season - a.season);
+        if (active) {
+          setReports(ordered);
+          setSelectedSeason(ordered[0]?.season ?? null);
+        }
       })
       .catch(() => {
         if (active) setError(true);
@@ -166,6 +171,11 @@ export default function ValidationPage() {
       active = false;
     };
   }, []);
+
+  const report = useMemo(
+    () => reports.find((candidate) => candidate.season === selectedSeason) ?? reports[0] ?? null,
+    [reports, selectedSeason],
+  );
 
   const chartSeries = useMemo(() => {
     if (!report) return [];
@@ -189,7 +199,7 @@ export default function ValidationPage() {
     );
   }
 
-  if (error || !report) {
+  if (error || !reports.length || !report) {
     return (
       <>
         <PageTitle kicker="MODEL VALIDATION" title="EVIDENCE" />
@@ -213,7 +223,24 @@ export default function ValidationPage() {
       <PageTitle
         kicker={`SEASON ${seasonLabel} · GW${report.gws[0]}–${report.gws[report.gws.length - 1]}`}
         title="MODEL VALIDATION"
-        right={<StatusBadge kind="good" label={report.mode.replaceAll("-", " ")} />}
+        right={
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="validation-season" className="microlabel">SEASON</label>
+            <select
+              id="validation-season"
+              value={report.season}
+              onChange={(event) => setSelectedSeason(Number(event.target.value))}
+              className="rounded border border-hairline bg-surface px-2 py-1.5 font-mono text-[11px] text-ink"
+            >
+              {reports.map((candidate) => (
+                <option key={candidate.season} value={candidate.season}>
+                  {candidate.season}–{String((candidate.season + 1) % 100).padStart(2, "0")} · {candidate.gws.length} GWs
+                </option>
+              ))}
+            </select>
+            <StatusBadge kind="good" label={report.mode.replaceAll("-", " ")} />
+          </div>
+        }/>
       />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

@@ -27,6 +27,10 @@ https://amritpandit.github.io/fpl-ai-assistant/. December delivery adds:
 - **Leakage-clean backtest CLI**: `fplai backtest --season 2025 --retrain-every 1`
   exposes strict per-GW retraining; larger block sizes trade some freshness for
   runtime. The default pretrained mode remains available but labels leakage.
+- **Multi-season walk-forward validation**: the validation PWA now retains
+  completed season reports with a season selector. Human/team reference anchors
+  are shown only for 2025-26, the season those approximate 2,250 / 2,625 figures
+  describe; other seasons withhold them until season-specific references exist.
 - **Decision-time causal planning horizons**: each historical GW decision now
   rebuilds its full multi-GW feature window from one pre-deadline snapshot.
   Same-season match outcomes and future availability snapshots are masked from

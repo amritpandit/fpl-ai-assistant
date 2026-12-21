@@ -82,60 +82,82 @@ jobs:
           echo "::error::successful model-runs exist but no site-data artifact could be downloaded — refusing to deploy a data-less site over a live one"
           exit 1
 
-      - name: Fetch latest validation snapshot
+      - name: Fetch walk-forward reports for all evaluated seasons
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TRIGGER_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'backtest' && github.event.workflow_run.id || '' }}
         run: |
-          mkdir -p validation-report raw-backtest-artifacts
+          mkdir -p validation-runs validation-report
+          recent_ids="$(gh run list --workflow backtest.yml --status success --branch main \
+                       --limit 20 --json databaseId --jq '.[].databaseId')"
+          ids="$recent_ids"
           if [ -n "$TRIGGER_RUN_ID" ]; then
-            ids="$TRIGGER_RUN_ID"
-          else
-            ids="$(gh run list --workflow backtest.yml --status success --branch main \
-                     --limit 10 --json databaseId --jq '.[].databaseId')"
+            ids="$TRIGGER_RUN_ID $recent_ids"
           fi
           for id in $ids; do
-            rm -f validation-report/validation.json
-            rm -rf raw-backtest-artifacts/*
-            if gh run download "$id" --name "pitchside-validation-$id" --dir validation-report; then
-              echo "validation snapshot reused from backtest $id"
-              exit 0
-            fi
-            # Older successful backtests may predate the dedicated validation
-            # snapshot artifact. Fall back to their full analyst report ZIP.
-            if gh run download "$id" --dir raw-backtest-artifacts; then
-              python - <<'PY'
-          import json
-          import shutil
-          from pathlib import Path
-
-          def rank(path: Path) -> tuple[int, float]:
-              try:
-                  payload = json.loads(path.read_text())
-                  window = len(payload.get("gws", []))
-              except (OSError, ValueError, TypeError):
-                  window = 0
-              return window, path.stat().st_mtime
-
-          candidates = sorted(
-              Path("raw-backtest-artifacts").rglob("result.json"),
-              key=rank,
-              reverse=True,
-          )
-          if candidates:
-              target = Path("validation-report/validation.json")
-              shutil.copy2(candidates[0], target)
-              print(f"Recovered validation data from {candidates[0]} ({rank(candidates[0])[0]} GWs)")
-          PY
-              if [ -f validation-report/validation.json ]; then
-                echo "validation result recovered from full backtest artifact $id"
-                exit 0
+            run_dir="validation-runs/$id"
+            rm -rf "$run_dir"
+            mkdir -p "$run_dir/snapshot" "$run_dir/raw"
+            if gh run download "$id" --name "pitchside-validation-$id" --dir "$run_dir/snapshot" 2>/dev/null; then
+              candidate="$(find "$run_dir/snapshot" -name validation.json -type f | head -n 1)"
+              if [ -n "$candidate" ]; then
+                cp "$candidate" "$run_dir/validation.json"
+                echo "Loaded dedicated validation snapshot from run $id"
+                continue
               fi
             fi
-          done
-          echo "::warning::no published historical validation report found; /validation will show its empty state"
+            # Older runs may only have the full analyst ZIP; extract its best report.
+            if gh run download "$id" --dir "$run_dir/raw" 2>/dev/null; then
+              python - "$run_dir" <<'PY'
+          import json
+          import shutil
+          import sys
+          from pathlib import Path
 
+          root = Path(sys.argv[1])
+          candidates = []
+          for path in root.rglob("result.json"):
+              try:
+                  payload = json.loads(path.read_text())
+                  count = len(payload.get("gws", []))
+              except (OSError, ValueError, TypeError):
+                  continue
+              candidates.append((count, path.stat().st_mtime, path))
+          if candidates:
+              count, _, source = max(candidates)
+              shutil.copy2(source, root / "validation.json")
+              print(f"Recovered {count}-GW report from {source}")
+          PY
+            fi
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          best = {}
+          for path in Path("validation-runs").glob("*/validation.json"):
+              run_id = int(path.parent.name)
+              try:
+                  report = json.loads(path.read_text())
+                  season = int(report["season"])
+                  count = len(report.get("gws", []))
+              except (OSError, ValueError, TypeError, KeyError):
+                  continue
+              current = best.get(season)
+              if current is None or (count, run_id) > current[0]:
+                  best[season] = ((count, run_id), report)
+          reports = [best[season][1] for season in sorted(best, reverse=True)]
+          if not reports:
+              raise SystemExit("No successful historical validation reports found.")
+          Path("validation-report/validation-index.json").write_text(
+              json.dumps({
+                  "version": 1,
+                  "reports": reports,
+                  "seasons": [int(report["season"]) for report in reports],
+              }, separators=(",", ":"))
+          )
+          print("Published validation seasons:", ", ".join(str(report["season"]) for report in reports))
       - name: Copy bundle into the site
         run: |
           mkdir -p frontend/public/data
@@ -145,11 +167,11 @@ jobs:
           else
             echo "::warning::no data bundle — the site will render its empty states"
           fi
-          if [ -f validation-report/validation.json ]; then
-            cp validation-report/validation.json frontend/public/data/validation.json
-            echo "published historical validation report"
+          if [ -f validation-report/validation-index.json ]; then
+            cp validation-report/validation-index.json frontend/public/data/validation-index.json
+            echo "published multi-season historical validation index"
           else
-            echo "::warning::no validation report snapshot was available"
+            echo "::warning::no validation index was available"
           fi
 
       - name: Set up Pages

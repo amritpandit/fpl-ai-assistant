@@ -693,3 +693,39 @@ def test_decision_quality_reference_anchors_require_all_38_gws() -> None:
     assert quality["full_season_references"]["eligible"] is True
     assert quality["full_season_references"]["average_manager_points"] == 2250
     assert quality["full_season_references"]["top_10k_points"] == 2625
+
+
+def test_decision_quality_withholds_2025_reference_anchors_for_other_seasons() -> None:
+    from fplai.backtest import GwLedger, PolicyLedger
+
+    rows = [
+        GwLedger(
+            gw=gw,
+            points=60,
+            gross_points=60,
+            bench_points=0,
+            hit_points=0,
+            n_transfers=0,
+            bank=0,
+            squad_value=1000,
+            team_value=1000,
+            free_transfers=1,
+        )
+        for gw in range(1, 39)
+    ]
+    ledger = PolicyLedger(
+        name="model",
+        rows=rows,
+        total_points=60 * 38,
+        total_gross_points=60 * 38,
+    )
+
+    quality = compute_decision_quality_metrics(
+        {"model": ledger}, list(range(1, 39)), season=2023
+    )
+
+    references = quality["full_season_references"]
+    assert references["eligible"] is False
+    assert references["average_manager_points"] is None
+    assert references["top_10k_points"] is None
+    assert "2023" in references["note"]

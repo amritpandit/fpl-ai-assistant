@@ -85,11 +85,42 @@ jobs:
             echo "Historical processed tables restored from cache."
           fi
 
-      - name: Run leakage-checked walk-forward backtest
+      - name: Resolve backtest settings
+        shell: bash
         env:
-          BACKTEST_SEASON: ${{ inputs.season || '2025' }}
-          BACKTEST_GWS: ${{ inputs.gws || '1..38' }}
-          RETRAIN_EVERY: ${{ github.event_name == 'push' && '1' || inputs.retrain_every }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SEASON: ${{ inputs.season || '2025' }}
+          INPUT_GWS: ${{ inputs.gws || '1..38' }}
+          INPUT_RETRAIN_EVERY: ${{ inputs.retrain_every }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            # The trigger file is a small, committed shell-style settings file.
+            source "$GITHUB_WORKSPACE/.github/triggers/run-backtest"
+            season="${SEASON:-2025}"
+            gws="${GWS:-1..38}"
+            retrain="${RETRAIN_EVERY:-1}"
+          else
+            season="$INPUT_SEASON"
+            gws="$INPUT_GWS"
+            retrain="$INPUT_RETRAIN_EVERY"
+          fi
+          if ! [[ "$season" =~ ^20[0-9]{2}$ ]]; then
+            echo "Invalid season: $season" >&2; exit 2
+          fi
+          if ! [[ "$gws" =~ ^[0-9]+\.\.[0-9]+$ ]]; then
+            echo "GWs must use N..N notation, got: $gws" >&2; exit 2
+          fi
+          if [ -n "$retrain" ] && ! [[ "$retrain" =~ ^[0-9]+$ ]]; then
+            echo "retrain_every must be an integer or blank" >&2; exit 2
+          fi
+          {
+            echo "BACKTEST_SEASON=$season"
+            echo "BACKTEST_GWS=$gws"
+            echo "RETRAIN_EVERY=$retrain"
+          } >> "$GITHUB_ENV"
+          echo "Backtest request: season=$season GWs=$gws retrain_every=${retrain:-pretrained}"
+
+      - name: Run leakage-checked walk-forward backtest
         run: |
           args=(backtest --season "$BACKTEST_SEASON" --gws "$BACKTEST_GWS")
           if [ -n "$RETRAIN_EVERY" ]; then
@@ -100,8 +131,6 @@ jobs:
       - name: Summarize backtest result
         if: always()
         working-directory: ${{ github.workspace }}
-        env:
-          BACKTEST_SEASON: ${{ inputs.season || '2025' }}
         run: |
           python - <<'PY'
           import json
@@ -166,10 +195,9 @@ jobs:
       - name: Prepare validation snapshot
         if: success()
         working-directory: ${{ github.workspace }}
-        env:
-          BACKTEST_SEASON: ${{ inputs.season || '2025' }}
         run: |
           python - <<'PY'
+          import json
           import os
           import shutil
           from pathlib import Path
