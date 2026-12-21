@@ -1,1 +1,1 @@
-One-time trigger: full-season 2025-26 walk-forward backtest using decision-time causal planning windows; strict per-GW retraining; upload JSON and Parquet reports.
+One-time trigger: 2025-26 full-season GW1-38 walk-forward evaluation; strict per-GW model retraining; decision-time causal prediction horizon and frozen decision-time last-five benchmark. 
