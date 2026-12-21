@@ -26,11 +26,13 @@ Prediction modes (the §7.1 walk-forward requirement, labelled on the result)
 
 Remaining leakage caveats (documented, and repeated in ``BacktestResult.leakage_warnings``)
 -------------------------------------------------------------------------------------------
-* **Horizon look-ahead**: within a decision at GW ``t``, the xP rows for GWs
-  ``t+1..t+H-1`` are built from matches played before *their own* GW, not before ``t``
-  (per-target-GW causal, not per-decision causal). The points banked at ``t`` come from
-  strictly pre-``t`` predictions; only the multi-GW *planning* input peeks. A strict
-  per-decision rebuild would multiply prediction cost ~H-fold and is left to a follow-up.
+* **Historical schedule/roster reconstruction**: each decision snapshot masks all
+  current-season results and availability observations from that GW onward, then builds
+  future player-fixture shells from each player's last observed pre-decision appearance.
+  The final historical fixture schedule is used because dated schedule revisions are not
+  archived, and new signings/debutants without a prior match row can be absent from the
+  reconstructed pool. These are data-coverage limits, not model look-ahead in match
+  outcomes; they are repeated in BacktestResult.leakage_warnings.
 * **Closing odds**: the odds blend uses closing odds that can post-date a GW deadline
   (STATUS.md caveat 4), so ``BacktestParams.use_odds`` defaults to ``False`` here.
 
@@ -716,6 +718,7 @@ def _replay_solver_policy(
     params: BacktestParams,
     solve_fn: Callable[..., PlanResult] = solve_plan,
     fallback_prices: pd.DataFrame | None = None,
+    fallback_price_provider: Callable[[int], pd.DataFrame] | None = None,
 ) -> PolicyLedger:
     """Replay one solver-driven policy over ``gws``, rolling all state forward."""
     squad: list[OwnedPlayer] = []
@@ -744,7 +747,12 @@ def _replay_solver_policy(
         if len(window):
             horizon = max(1, min(params.horizon, int(window["gw"].max()) - t + 1))
         universe = {int(c) for c in window["player_code"]} | {p.player_code for p in squad}
-        prices = _prices_frame(realized, t, universe, fallback_prices, owned_meta)
+        fallback = (
+            fallback_price_provider(t)
+            if fallback_price_provider is not None
+            else fallback_prices
+        )
+        prices = _prices_frame(realized, t, universe, fallback, owned_meta)
 
         started = time.perf_counter()
         plan = solve_fn(window, prices, state, horizon=horizon, params=_solver_params(params))
@@ -854,6 +862,7 @@ def _replay_set_and_forget(
     params: BacktestParams,
     solve_fn: Callable[..., PlanResult] = solve_plan,
     fallback_prices: pd.DataFrame | None = None,
+    fallback_price_provider: Callable[[int], pd.DataFrame] | None = None,
 ) -> PolicyLedger:
     """Set-and-forget baseline: initial solve, never transfer, autocaptain highest xP.
 
@@ -868,7 +877,12 @@ def _replay_set_and_forget(
     if len(window):
         horizon = max(1, min(params.horizon, int(window["gw"].max()) - t0 + 1))
     universe = {int(c) for c in window["player_code"]}
-    prices = _prices_frame(realized, t0, universe, fallback_prices, {})
+    fallback = (
+        fallback_price_provider(t0)
+        if fallback_price_provider is not None
+        else fallback_prices
+    )
+    prices = _prices_frame(realized, t0, universe, fallback, {})
     plan = solve_fn(window, prices, None, horizon=horizon, params=_solver_params(params))
     gw0 = plan.gws[0]
     if gw0.gw != t0:
@@ -1322,6 +1336,7 @@ def replay(
     leakage_warnings: Sequence[str] | None = None,
     artifact_train_window: dict[str, Any] | None = None,
     window_provider: Callable[[int], pd.DataFrame] | None = None,
+    fallback_price_provider: Callable[[int], pd.DataFrame] | None = None,
 ) -> BacktestResult:
     """Replay a season slice from already-materialized frames (the testable core).
 
@@ -1337,8 +1352,9 @@ def replay(
         solve_fn: MILP entry point (test seam; default the real solver).
         mode: Label recorded on the result (``run_backtest`` sets the real modes).
         leakage_warnings / artifact_train_window: Provenance recorded on the result.
-        window_provider: Optional override returning the xP window for a decision GW
-            (used by retrain mode, where each block has its own prediction frame).
+        window_provider: Optional override returning the xP window for a decision GW.
+        fallback_price_provider: Optional point-in-time price/roster frame for each decision.
+            This keeps future-only players priced from the same as-of snapshot as xP.
 
     Returns:
         A :class:`BacktestResult` with the model policy, the baselines (when enabled),
@@ -1376,6 +1392,7 @@ def replay(
         params=params,
         solve_fn=solve_fn,
         fallback_prices=predictions,
+        fallback_price_provider=fallback_price_provider,
     )
     if params.run_baselines:
         last5 = last5_xp_frame(
@@ -1394,6 +1411,7 @@ def replay(
             params=params,
             solve_fn=solve_fn,
             fallback_prices=predictions,
+            fallback_price_provider=fallback_price_provider,
         )
         policies["set_and_forget"] = _replay_set_and_forget(
             season=season,
@@ -1403,6 +1421,7 @@ def replay(
             params=params,
             solve_fn=solve_fn,
             fallback_prices=predictions,
+            fallback_price_provider=fallback_price_provider,
         )
 
     return BacktestResult(
@@ -1456,11 +1475,76 @@ def _artifact_overlap_warnings(
     ]
 
 
-_HORIZON_LOOKAHEAD_NOTE = (
-    "horizon look-ahead: xP rows for GWs t+1..t+H-1 inside each decision are built from "
-    "matches before their own GW, not before GW t (planning-only peek; the scored GW is "
-    "strictly pre-deadline — see module docstring)"
+_DECISION_ASOF_NOTE = (
+    "point-in-time reconstruction limits: historical player pools are rebuilt from each "
+    "player's last observed appearance before the decision, so signings/debutants not "
+    "present in prior match rows can be absent; fixture kickoff times use the final "
+    "historical schedule because dated schedule revisions are not archived"
 )
+
+
+def _asof_prediction_tables(
+    tables: dict[str, pd.DataFrame],
+    *,
+    season: int,
+    decision_gw: int,
+    through_gw: int,
+) -> dict[str, pd.DataFrame]:
+    """Build an outcome-masked table snapshot as known before decision_gw.
+
+    Played rows are retained only through the previous GW. Future player-fixture shells
+    are synthesized from each player's latest prior appearance, with all outcomes NaN.
+    Fixture results and future availability snapshots are masked as well. The fixture
+    schedule itself remains available because it is pre-deadline planning information.
+    """
+    from fplai.pipeline import _future_player_match
+
+    pm_all = tables["player_match"]
+    pm_past = pm_all[
+        (pm_all["season"] < season)
+        | ((pm_all["season"] == season) & (pm_all["gw"] < decision_gw))
+    ].copy()
+
+    fx_all = tables["fixtures"]
+    fx_asof = fx_all[fx_all["season"] <= season].copy()
+    target_fx = fx_asof[
+        (fx_asof["season"] == season)
+        & (fx_asof["gw"] >= decision_gw)
+        & (fx_asof["gw"] <= through_gw)
+        & (~fx_asof["void"].astype(bool))
+    ].copy()
+    if target_fx.empty:
+        raise ValueError(
+            f"no scheduled fixtures available for season {season} "
+            f"GWs {decision_gw}-{through_gw}"
+        )
+
+    future_shells = _future_player_match(pm_past, target_fx)
+    pm_asof = pd.concat([pm_past, future_shells], ignore_index=True)
+
+    # Full-season result columns otherwise expose future team goals to the team-form
+    # feature builder. Only results strictly before this decision remain observable.
+    future_fixture_mask = (fx_asof["season"] == season) & (fx_asof["gw"] >= decision_gw)
+    for column in ("home_goals", "away_goals"):
+        if column in fx_asof.columns:
+            fx_asof.loc[future_fixture_mask, column] = float("nan")
+
+    out = dict(tables)
+    out["player_match"] = pm_asof
+    out["fixtures"] = fx_asof
+    if "teams" in out:
+        out["teams"] = out["teams"][out["teams"]["season"] <= season].copy()
+
+    availability = out.get("availability")
+    if availability is not None and len(availability):
+        out["availability"] = availability[
+            (availability["season"] < season)
+            | (
+                (availability["season"] == season)
+                & (availability["gw"] <= decision_gw)
+            )
+        ].copy()
+    return out
 
 
 def _predict_gws(
@@ -1470,6 +1554,7 @@ def _predict_gws(
     pred_gws: Sequence[int],
     use_odds: bool,
     features: pd.DataFrame | None = None,
+    models: tuple[Any, Any, Any, Any] | None = None,
 ) -> pd.DataFrame:
     """Per-GW xP predictions for historical GWs from saved artifacts.
 
@@ -1484,12 +1569,16 @@ def _predict_gws(
     rows = feats[(feats["season"] == season) & feats["gw"].isin(set(pred_gws))]
     if rows.empty:
         raise ValueError(f"no feature rows for season {season} GWs {list(pred_gws)}")
-    _manifest, minutes_model, team_model, rates_model, calibration = _load_artifacts(models_dir)
+    if models is None:
+        _manifest, minutes_model, team_model, rates_model, calibration = _load_artifacts(
+            models_dir
+        )
+        models = (minutes_model, team_model, rates_model, calibration)
     _pred, gw_pred, _team_fx = _predict_frames(
         rows,
         tables["fixtures"],
         tables,
-        (minutes_model, team_model, rates_model, calibration),
+        models,
         use_odds,
     )
     return gw_pred
@@ -1502,25 +1591,16 @@ def run_backtest(
     policy_params: BacktestParams | None = None,
     retrain_every: int | None = None,
 ) -> BacktestResult:
-    """Walk-forward season replay on the real processed tables and model artifacts.
+    """Walk-forward replay with predictions rebuilt from each decision's information set.
 
-    Args:
-        season: Season start year (e.g. 2025 for 2025-26).
-        gws: Contiguous GW subset to replay (None = the whole season). Use
-            ``range(30, 33)`` style subsets for quick runs.
-        policy_params: :class:`BacktestParams` (None = defaults; see the module
-            docstring for the coarse-mode and chip-policy semantics).
-        retrain_every: None = coarse mode (one pretrained artifact set, with the
-            manifest leakage check); an integer N retrains artifacts strictly before
-            every N-GW block (slow — ~70 s per block — but per-decision clean).
-
-    Returns:
-        A labelled :class:`BacktestResult` (``mode`` records which prediction regime
-        produced it; ``leakage_warnings`` records every known caveat).
+    Model artifacts are either reused from a pre-window manifest (coarse mode) or
+    retrained at each N-GW block boundary. Within every decision GW, however, the
+    feature snapshot is rebuilt after masking all same-season outcomes from that GW
+    onward, so the full planning horizon sees one consistent pre-deadline information set.
     """
     from fplai import config
     from fplai.features.windows import build_feature_frame
-    from fplai.pipeline import load_processed_tables
+    from fplai.pipeline import _load_artifacts, load_processed_tables, run_train
 
     if season not in rules.SEASONS:
         raise ValueError(f"season {season} outside supported range {rules.SEASONS}")
@@ -1529,41 +1609,38 @@ def run_backtest(
     player_gw = tables["player_gw"]
     season_pg = player_gw[player_gw["season"] == season]
     if season_pg.empty:
-        raise ValueError(f"no player_gw rows for season {season} — run `fplai build` first")
+        raise ValueError(f"no player_gw rows for season {season} — run fplai build first")
     available = sorted(int(g) for g in season_pg["gw"].unique())
     gws_list = _normalize_gws(gws, available)
     first, last = gws_list[0], gws_list[-1]
-    pred_last = min(last + params.horizon - 1, _LAST_GW)
     models_dir = Path(params.models_dir) if params.models_dir is not None else config.MODELS_DIR
 
-    warnings: list[str] = [_HORIZON_LOOKAHEAD_NOTE]
+    warnings: list[str] = [_DECISION_ASOF_NOTE]
     if params.use_odds:
         warnings.append(
             "closing-odds blend enabled: odds for matches later in a GW post-date its "
             "deadline (STATUS.md caveat 4)"
         )
 
-    features = build_feature_frame(tables, target="match")
-    window_provider: Callable[[int], pd.DataFrame] | None = None
+    # Build the artifact schedule. The same frozen model is reused within each N-GW
+    # block, while its feature inputs are reconstructed separately before every GW.
+    blocks: list[tuple[int, int, Path]] = []
     train_window: dict[str, Any] | None = None
-
     if retrain_every is None:
         manifest_path = models_dir / "manifest.json"
-        if manifest_path.exists():
-            train_window = json.loads(manifest_path.read_text()).get("train_window")
-        warnings += _artifact_overlap_warnings(train_window, season, first)
-        predictions = _predict_gws(
-            tables, models_dir, season, list(range(first, pred_last + 1)), params.use_odds,
-            features=features,
+        train_window = (
+            json.loads(manifest_path.read_text()).get("train_window")
+            if manifest_path.exists()
+            else None
         )
+        warnings += _artifact_overlap_warnings(train_window, season, first)
+        blocks.append((first, last, models_dir))
         mode = "coarse-pretrained"
     else:
         if retrain_every < 1:
             raise ValueError(f"retrain_every must be >= 1, got {retrain_every}")
-        from fplai.pipeline import run_train
-
         mode = f"retrain-every-{int(retrain_every)}"
-        blocks: list[tuple[int, int, pd.DataFrame]] = []
+        train_window = {"retrain_every": retrain_every, "before_season": season}
         for block_start in range(first, last + 1, retrain_every):
             block_end = min(block_start + retrain_every - 1, last)
             block_dir = models_dir / "backtest" / f"{season}-before-gw{block_start:02d}"
@@ -1572,32 +1649,60 @@ def run_backtest(
                 run_train(
                     before_season=season, before_gw=block_start, models_dir=block_dir
                 )
-            block_pred_gws = list(
-                range(block_start, min(block_end + params.horizon - 1, _LAST_GW) + 1)
-            )
-            blocks.append(
-                (
-                    block_start,
-                    block_end,
-                    _predict_gws(
-                        tables, block_dir, season, block_pred_gws, params.use_odds,
-                        features=features,
-                    ),
-                )
-            )
-        # Decisions inside a block read that block's frame (horizon rows included), so
-        # every xP a decision at GW t consumes comes from artifacts trained before t.
-        def _block_window(t: int) -> pd.DataFrame:
-            frame = next(fr for b0, b1, fr in blocks if b0 <= t <= b1)
-            mask = (frame["gw"] >= t) & (frame["gw"] <= min(t + params.horizon - 1, _LAST_GW))
-            return frame.loc[mask]
+            blocks.append((block_start, block_end, block_dir))
 
-        window_provider = _block_window
-        # Metrics/set-and-forget frame: each scored GW from its own block (clean).
-        parts = [fr[(fr["gw"] >= b0) & (fr["gw"] <= b1)] for b0, b1, fr in blocks]
-        parts.append(blocks[-1][2][blocks[-1][2]["gw"] > blocks[-1][1]])
-        predictions = pd.concat(parts, ignore_index=True)
-        train_window = {"retrain_every": retrain_every, "before_season": season}
+    loaded_models: dict[Path, tuple[Any, Any, Any, Any]] = {}
+    decision_windows: dict[int, pd.DataFrame] = {}
+    scored_rows: list[pd.DataFrame] = []
+
+    for decision_gw in gws_list:
+        block = next((b for b in blocks if b[0] <= decision_gw <= b[1]), None)
+        if block is None:
+            raise RuntimeError(f"no trained artifact block covers GW{decision_gw}")
+        block_dir = block[2]
+        if block_dir not in loaded_models:
+            _manifest, minutes_model, team_model, rates_model, calibration = _load_artifacts(
+                block_dir
+            )
+            loaded_models[block_dir] = (
+                minutes_model, team_model, rates_model, calibration
+            )
+
+        through_gw = min(decision_gw + params.horizon - 1, _LAST_GW)
+        asof_tables = _asof_prediction_tables(
+            tables,
+            season=season,
+            decision_gw=decision_gw,
+            through_gw=through_gw,
+        )
+        asof_features = build_feature_frame(asof_tables, target="match")
+        prediction = _predict_gws(
+            asof_tables,
+            block_dir,
+            season,
+            list(range(decision_gw, through_gw + 1)),
+            params.use_odds,
+            features=asof_features,
+            models=loaded_models[block_dir],
+        )
+        window = prediction[
+            (prediction["season"] == season)
+            & (prediction["gw"] >= decision_gw)
+            & (prediction["gw"] <= through_gw)
+        ].copy()
+        current_gw = window[window["gw"] == decision_gw].copy()
+        if current_gw.empty:
+            raise ValueError(
+                f"no as-of prediction rows for season {season} GW{decision_gw}; "
+                "check historical roster/fixture coverage"
+            )
+        decision_windows[decision_gw] = window
+        scored_rows.append(current_gw)
+
+    predictions = pd.concat(scored_rows, ignore_index=True)
+
+    def _window_for_decision(t: int) -> pd.DataFrame:
+        return decision_windows[t]
 
     return replay(
         season=season,
@@ -1608,7 +1713,8 @@ def run_backtest(
         mode=mode,
         leakage_warnings=warnings,
         artifact_train_window=train_window,
-        window_provider=window_provider,
+        window_provider=_window_for_decision,
+        fallback_price_provider=_window_for_decision,
     )
 
 

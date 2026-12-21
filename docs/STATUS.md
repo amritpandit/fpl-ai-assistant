@@ -27,6 +27,14 @@ https://amritpandit.github.io/fpl-ai-assistant/. December delivery adds:
 - **Leakage-clean backtest CLI**: `fplai backtest --season 2025 --retrain-every 1`
   exposes strict per-GW retraining; larger block sizes trade some freshness for
   runtime. The default pretrained mode remains available but labels leakage.
+- **Decision-time causal planning horizons**: each historical GW decision now
+  rebuilds its full multi-GW feature window from one pre-deadline snapshot.
+  Same-season match outcomes and future availability snapshots are masked from
+  the decision GW onward; future player-fixture rows are synthesized from the
+  last observed pre-decision roster. This removes the prior future-GW feature
+  look-ahead in transfer planning. Remaining data limits: the final historic
+  fixture schedule is used (dated reschedule history is not archived), and
+  new signings/debutants without a prior appearance can be absent until observed.
 
 The chip alignment is a scenario-conditioned transfer solve, **not** a fully
 joint re-optimization of transfers and all chip decisions over the entire season.

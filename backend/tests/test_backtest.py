@@ -28,7 +28,11 @@ from fplai.backtest import (
     run_backtest,
     score_gw,
 )
-from fplai.backtest.harness import _apply_transfers, _normalize_gws
+from fplai.backtest.harness import (
+    _apply_transfers,
+    _asof_prediction_tables,
+    _normalize_gws,
+)
 from fplai.optimizer.state import OwnedPlayer
 
 SEASON = 2025
@@ -466,6 +470,83 @@ def test_normalize_gws_rejects_gaps() -> None:
         _normalize_gws([4], [1, 2, 3])
     assert _normalize_gws(None, [5, 6, 7]) == [5, 6, 7]
     assert _normalize_gws(range(6, 8), [5, 6, 7]) == [6, 7]
+
+
+def test_asof_prediction_tables_mask_future_outcomes_and_availability(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import fplai.pipeline as pipeline
+
+    pm = pd.DataFrame(
+        [
+            {"season": 2024, "gw": 38, "player_code": 10, "minutes": 90.0},
+            {"season": 2025, "gw": 1, "player_code": 10, "minutes": 90.0},
+            # This actual future appearance must not reach the decision snapshot.
+            {"season": 2025, "gw": 2, "player_code": 10, "minutes": 90.0},
+        ]
+    )
+    fixtures = pd.DataFrame(
+        [
+            {"season": 2025, "gw": 1, "fpl_fixture_id": 101, "void": False,
+             "home_goals": 1.0, "away_goals": 0.0},
+            {"season": 2025, "gw": 2, "fpl_fixture_id": 102, "void": False,
+             "home_goals": 2.0, "away_goals": 1.0},
+            {"season": 2025, "gw": 3, "fpl_fixture_id": 103, "void": False,
+             "home_goals": 0.0, "away_goals": 3.0},
+            {"season": 2026, "gw": 1, "fpl_fixture_id": 104, "void": False,
+             "home_goals": 1.0, "away_goals": 1.0},
+        ]
+    )
+    availability = pd.DataFrame(
+        [
+            {"season": 2025, "gw": 1, "player_code": 10, "status": "a"},
+            {"season": 2025, "gw": 2, "player_code": 10, "status": "d"},
+            {"season": 2025, "gw": 3, "player_code": 10, "status": "i"},
+        ]
+    )
+    captured: dict[str, pd.DataFrame] = {}
+
+    def fake_future_player_match(
+        history: pd.DataFrame, target_fx: pd.DataFrame
+    ) -> pd.DataFrame:
+        captured["history"] = history.copy()
+        captured["target_fx"] = target_fx.copy()
+        return pd.DataFrame(
+            [
+                {"season": 2025, "gw": 2, "player_code": 10, "minutes": float("nan")},
+                {"season": 2025, "gw": 3, "player_code": 10, "minutes": float("nan")},
+            ]
+        )
+
+    monkeypatch.setattr(pipeline, "_future_player_match", fake_future_player_match)
+    snapshot = _asof_prediction_tables(
+        {
+            "player_match": pm,
+            "fixtures": fixtures,
+            "availability": availability,
+            "teams": pd.DataFrame(
+                [
+                    {"season": 2025, "team_code": 1},
+                    {"season": 2026, "team_code": 1},
+                ]
+            ),
+        },
+        season=2025,
+        decision_gw=2,
+        through_gw=3,
+    )
+
+    history = captured["history"]
+    assert set(history.loc[history["season"] == 2025, "gw"]) == {1}
+    assert set(captured["target_fx"]["gw"]) == {2, 3}
+    # The synthetic rows replace, rather than reuse, actual future player outcomes.
+    current = snapshot["player_match"].query("season == 2025 and gw == 2")
+    assert len(current) == 1 and pd.isna(current.iloc[0]["minutes"])
+    fx = snapshot["fixtures"].set_index("gw")
+    assert fx.loc[1, "home_goals"] == 1.0
+    assert pd.isna(fx.loc[2, "home_goals"]) and pd.isna(fx.loc[3, "away_goals"])
+    assert set(snapshot["availability"]["gw"]) == {1, 2}
+    assert set(snapshot["teams"]["season"]) == {2025}
 
 
 # --------------------------------------------------------------------------------------
