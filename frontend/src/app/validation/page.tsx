@@ -443,7 +443,7 @@ export default function ValidationPage() {
           <table className="w-full min-w-[620px] text-left">
             <thead>
               <tr className="border-b border-hairline-soft">
-                {["POLICY", "NET PTS", "HITS", "TRANSFERS", "BENCH PTS LEFT", "CAPTAIN SUCCESS"].map((label) => (
+                {["POLICY", "NET PTS", "HITS", "TRANSFERS", "BENCH PTS LEFT", "CAPTAIN TOP-SCORER RATE"].map((label) => (
                   <th key={label} className="px-3 py-2 font-mono text-[9px] font-normal tracking-[0.12em] text-ink-dim">{label}</th>
                 ))}
               </tr>
@@ -471,6 +471,9 @@ export default function ValidationPage() {
             </tbody>
           </table>
         </div>
+        <p className="px-3 pb-3 text-[10px] leading-relaxed text-ink-dim">
+          This strict rate counts gameweeks where the effective captain finished joint-first or outright first among the final XI after automatic substitutions. It is not the percentage of captains who returned points.
+        </p>
       </Card>
 
       <Card>
