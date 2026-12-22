@@ -1,4 +1,6 @@
 # 2026-27 forecast-only xP calibration holdout (completed GWs through GW15).
+# Re-run after PR #1: live FPL snapshot fixtures are now joined into matching-season
+# walk-forward replays, while player outcomes remain point-in-time masked.
 # Backtest workflow refreshes the active-season snapshot + ingest before replay
 # so that its shared cache retains current live-season player_gw rows.
 # Verification uses the repository-root data/ path from the backend working directory.
