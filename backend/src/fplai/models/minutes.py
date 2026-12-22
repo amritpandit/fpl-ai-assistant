@@ -426,14 +426,19 @@ class LgbMinutesModel(MinutesModelBase):
         return p if cal is None else np.asarray(cal.predict(p))
 
     def _matrix(self, features: pd.DataFrame) -> np.ndarray:
-        cols = pd.DataFrame(index=features.index)
-        for c in self.feature_names_:
-            cols[c] = (
-                pd.to_numeric(features[c], errors="coerce")
-                if c in features.columns
-                else np.nan
-            )
-        return cols.to_numpy(dtype=float)
+        columns: list[np.ndarray] = []
+        for name in self.feature_names_:
+            if name in features.columns:
+                numeric = pd.to_numeric(features[name], errors="coerce")
+                values = numeric.to_numpy(dtype=float, na_value=np.nan)
+            else:
+                values = np.full(len(features), np.nan, dtype=float)
+            columns.append(values)
+        return (
+            np.column_stack(columns)
+            if columns
+            else np.empty((len(features), 0), dtype=float)
+        )
 
     # -- lifecycle ---------------------------------------------------------
 

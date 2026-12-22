@@ -333,3 +333,23 @@ def test_lgb_on_real_data_beats_heuristic() -> None:
     np.testing.assert_allclose(pred[["q0", "q1", "q2"]].sum(axis=1), 1.0, atol=1e-9)
     assert ((pred["mu1"] >= 1) & (pred["mu1"] <= 59)).all()
     assert ((pred["mu2"] >= 60) & (pred["mu2"] <= 90)).all()
+
+
+def test_lgb_matrix_uses_saved_feature_order_and_missing_defaults() -> None:
+    model = LgbMinutesModel()
+    model.feature_names_ = ["f_second", "f_first", "f_missing"]
+    features = pd.DataFrame(
+        {
+            "f_first": ["2.5", "not-a-number"],
+            "f_second": [7.0, np.nan],
+        }
+    )
+
+    matrix = model._matrix(features)
+
+    assert matrix.shape == (2, 3)
+    np.testing.assert_allclose(
+        matrix,
+        np.array([[7.0, 2.5, np.nan], [np.nan, np.nan, np.nan]]),
+        equal_nan=True,
+    )
